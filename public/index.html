@@ -728,14 +728,6 @@ function dashView() {
     <div class="dash">
       <div class="col-stack">
         <div class="card"><div class="card-head"><div><h2>Evolução dos chamados</h2><span class="muted">${tr.total} aberto(s) nos últimos ${DP} dias</span></div>${periodo}</div>${tr.html}</div>
-        <div class="two">
-          <div class="card"><h2>Chamados por status</h2>${bars(countBy(T, t => t.status, STATUSES), T.length, l => STATUS_COLOR[l])}</div>
-          <div class="card"><h2>Chamados por prioridade</h2>${bars(countBy(T, t => t.priority, PRIORITIES), T.length, l => PRIO_COLOR[l])}</div>
-        </div>
-        <div class="two">
-          <div class="card"><h2>Chamados por tipo</h2>${bars(countBy(T, t => t.category, CATEGORIES), T.length, catColor)}</div>
-          <div class="card"><h2>Chamados prioritários</h2>${miniList(prio, t => badgePrio(t.priority), 'Nenhum chamado urgente ou de alta prioridade em aberto.')}</div>
-        </div>
       </div>
       <div class="col-stack">
         ${qa.length ? `<div class="card"><h2>Ações rápidas</h2><div class="quick">${qa.join('')}</div></div>` : ''}
@@ -769,7 +761,6 @@ function chamadosView() {
     <div class="card">
       <div class="chips no-print" role="group" aria-label="Filtros rápidos">${rapidos.map(([k, l, n]) => `<button class="chip ${CF.quick === k ? 'on' : ''}" data-act="quickF" data-v="${k}" aria-pressed="${CF.quick === k}">${l} <span class="n">${n}</span></button>`).join('')}</div>
       <form class="filters no-print" onsubmit="return false">
-        <label class="f-q">Buscar<input type="search" data-input="search" placeholder="Número, assunto ou cliente" value="${h(CF.q)}"></label>
         <button type="button" class="btn ftoggle" data-act="toggleF" aria-expanded="${FOPEN}">${ic('search')} ${FOPEN ? 'Ocultar filtros' : 'Mais filtros'}${nFiltros ? ` (${nFiltros})` : ''}</button>
         <div class="fmore ${FOPEN ? 'open' : ''}">
         <label>Status<select data-change="filter" data-k="status">${selectOpts(STATUSES, CF.status, 'Todos')}</select></label>
@@ -817,8 +808,8 @@ function novoView() {
         <label>Tipo de chamado<select name="category" required><option value="">Selecione</option>${selectOpts(CATEGORIES)}</select></label>
         <label>Setor<select name="sector" required><option value="">Selecione</option>${S.sectors.filter(s => s.active).map(s => `<option value="${h(s.id)}">${h(s.name)}</option>`).join('')}</select></label>
         <label>Prioridade<select name="priority" required data-change="prioPick">${selectOpts(PRIORITIES, 'Normal')}</select></label>
-        ${tela('chamados') ? `<label>Responsável<select name="agent">${selectOpts(agents(), '', 'Não atribuído')}</select></label>` : ''}</div>`)}
-      ${outros.length ? bloco('Informações adicionais', '', `<fieldset class="plain"><legend class="sr">Informações adicionais</legend><div class="grid2 optbox">${fieldsHtml(outros, 't_')}</div></fieldset>`) : ''}
+        ${tela('chamados') ? `<label>Responsável<select name="agent">${selectOpts(agents(), '', 'Não atribuído')}</select></label>` : ''}</div>
+        ${outros.length ? `<fieldset class="plain" style="margin-top:12px"><legend class="sr">Informações adicionais</legend><div class="grid2 optbox">${fieldsHtml(outros, 't_')}</div></fieldset>` : ''}`)}
       ${bloco('Anexos', anexos.length ? 'Imagem ou PDF, até 5 MB cada.' : '', anexos.length ? `<fieldset class="plain"><legend class="sr">Anexos</legend><div class="grid2 optbox">${fieldsHtml(anexos, 't_')}</div></fieldset>`
         : `<p class="muted" style="margin:0">Nenhum campo de anexo configurado.${can('configure') ? ' Crie um campo do tipo “Anexo” em Chamados → Customizar chamados.' : ''}</p>`)}
       ${bloco('Prazo e SLA', '', `<div id="sla-info">${slaInfoHtml('Normal')}</div>
@@ -1476,7 +1467,7 @@ function integracoesTabHtml(c) {
 }
 function usuariosTabHtml(c) {
   return `<div class="card"><h2>Usuários</h2><div class="table-scroll"><table><thead><tr><th>Nome</th><th>Email</th><th>Perfil</th><th>Status</th><th></th></tr></thead><tbody>
-    ${S.users.map(x => `<tr><td>${h(x.name)}</td><td>${h(x.email)}</td><td>${c && S.profiles.length && x.id !== S.me.id ? `<select data-change="setUserProfile" data-id="${h(x.id)}" aria-label="Perfil de ${h(x.name)}">${S.profiles.map(p => `<option value="${h(p.id)}" ${p.id === x.profileId ? 'selected' : ''}>${h(p.name)}</option>`).join('')}</select>` : h(x.profileName)}</td><td><span class="badge ${x.active ? 'b-ok' : ''}">${x.active ? 'Ativo' : 'Inativo'}</span></td><td>${c ? `<button class="btn sm" data-act="toggleAviso" data-id="${h(x.id)}" data-v="${x.notifyChamados ? '0' : '1'}">${x.notifyChamados ? 'Aviso: sim' : 'Aviso: não'}</button> ` : ''}${c && x.id !== S.me.id ? `<button class="btn sm" data-act="toggleUser" data-id="${h(x.id)}" data-v="${x.active ? '0' : '1'}">${x.active ? 'Desativar' : 'Reativar'}</button>` : ''}</td></tr>`).join('')}
+    ${S.users.map(x => `<tr><td>${h(x.name)}</td><td>${h(x.email)}</td><td>${c && S.profiles.length && x.id !== S.me.id ? `<select data-change="setUserProfile" data-id="${h(x.id)}" aria-label="Perfil de ${h(x.name)}">${S.profiles.map(p => `<option value="${h(p.id)}" ${p.id === x.profileId ? 'selected' : ''}>${h(p.name)}</option>`).join('')}</select>` : h(x.profileName)}</td><td><span class="badge ${x.active ? 'b-ok' : ''}">${x.active ? 'Ativo' : 'Inativo'}</span></td><td>${c ? `<button class="btn sm" data-act="toggleAviso" data-id="${h(x.id)}" data-v="${x.notifyChamados ? '0' : '1'}">${x.notifyChamados ? 'Aviso: sim' : 'Aviso: não'}</button> ` : ''}${c && x.id !== S.me.id ? `<button class="btn sm" data-act="toggleUser" data-id="${h(x.id)}" data-v="${x.active ? '0' : '1'}">${x.active ? 'Desativar' : 'Reativar'}</button> ` : ''}${c && x.id !== S.me.id ? `<button class="btn sm" data-act="excluirUsuario" data-id="${h(x.id)}" data-name="${h(x.name)}">${ic('trash')} Excluir</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div></div>
     ${c ? `<div class="card"><h2>Novo perfil de usuário</h2>
       <form class="grid2" data-form="user">
@@ -2042,6 +2033,10 @@ const ACTS = {
   toggleUser(el) {
     const active = el.dataset.v === '1';
     return act(() => api('PATCH', `/api/users/${el.dataset.id}`, {active}).then(() => active ? 'Usuário reativado.' : 'Usuário desativado.'));
+  },
+  async excluirUsuario(el) {
+    if (!(await ask('Excluir usuário', `O login de ${el.dataset.name} será apagado e não poderá mais acessar o sistema. Chamados e relatórios já feitos por ele continuam no histórico, só o acesso é removido. Essa ação não pode ser desfeita.`, 'Excluir', true))) return;
+    return act(() => api('DELETE', `/api/users/${el.dataset.id}`, {}).then(() => 'Usuário excluído.'));
   },
   rmExtra(el) { el.closest('.extra-row').remove(); },
   copyLink(el) {

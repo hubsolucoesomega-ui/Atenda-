@@ -938,6 +938,23 @@ async function createUser(env, b) {
   await env.DB.prepare('INSERT INTO users (id, name, email, role, active, password_hash, notify_chamados, profile_id) VALUES (?, ?, ?, ?, 1, ?, ?, ?)')
     .bind(uid(), name, email, roleFromPerms(profile.perms), await hashPassword(password), b.notifyChamados ? 1 : 0, profile.id).run();
 }
+async function deleteUser(env, requestingUser, id) {
+  if (id === requestingUser.id) fail(400, 'Você não pode excluir o próprio usuário.');
+  const target = await env.DB.prepare('SELECT id, role FROM users WHERE id = ?').bind(id).first();
+  if (!target) fail(404, 'Usuário não encontrado.');
+  if (target.role === 'gestor') {
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'gestor' AND active = 1 AND id <> ?").bind(id).first();
+    if (!n.n) fail(409, 'Este é o único gestor ativo. Crie ou reative outro gestor antes de excluir este.');
+  }
+  // Histórico (chamados, relatórios) guarda o nome como texto e não é afetado.
+  // Apaga explicitamente o que dependeria do usuário, em vez de confiar em cascata do banco.
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM notifications WHERE user_id = ?').bind(id),
+    env.DB.prepare('UPDATE employees SET user_id = NULL WHERE user_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id)
+  ]);
+}
 async function getProfile(env, id) {
   const p = id ? await env.DB.prepare('SELECT * FROM profiles WHERE id = ?').bind(String(id)).first() : null;
   if (!p) fail(400, 'Escolha o perfil de acesso.');
@@ -1373,6 +1390,7 @@ async function route(req, env, url) {
   if (seg[0] === 'notifications' && seg[1] && seg[2] === 'read' && method === 'POST') { await readNotifications(env, user, seg[1]); return ok(); }
   // Perfis de usuário (só o gestor). Desativar mantém o histórico e impede o login.
   if (seg[0] === 'users' && !seg[1] && method === 'POST') { need(user, 'configure'); await createUser(env, b); return ok(201); }
+  if (seg[0] === 'users' && seg[1] && !seg[2] && method === 'DELETE') { need(user, 'configure'); await deleteUser(env, user, seg[1]); return ok(); }
   if (seg[0] === 'profiles' && !seg[1] && method === 'POST') { need(user, 'configure'); return json({id: await createProfile(env, b)}, 201); }
   if (seg[0] === 'profiles' && seg[1] && method === 'PATCH') { need(user, 'configure'); await patchProfile(env, user, seg[1], b); return ok(); }
   if (seg[0] === 'profiles' && seg[1] && method === 'DELETE') { need(user, 'configure'); await deleteProfile(env, seg[1]); return ok(); }
