@@ -3,7 +3,7 @@
 
 /* ==================== Constantes ==================== */
 const CATEGORIES = ['Acesso', 'Integração', 'Cadastro', 'Financeiro', 'Erro técnico', 'Comercial'];
-const STATUSES = ['Novo', 'Em triagem', 'Em atendimento', 'Aguardando cliente', 'Resolvido'];
+const STATUSES = ['Novo', 'Em triagem', 'Em atendimento', 'Aguardando cliente', 'Resolvido', 'Cancelado'];
 const PRIORITIES = ['Urgente', 'Alta', 'Normal', 'Baixa'];
 const SECTOR_TYPES = ['Loja', 'Interno', 'Externo'];
 const PERMS = {
@@ -455,7 +455,8 @@ async function loadStateBase(env, user) {
       agent: t.agent, team: t.team, sectorId: t.sector_id || '', unitId: t.unit_id || '', equipmentId: t.equipment_id || '',
       sla: t.sla, due: t.due_text, created: t.created_text, description: messages[0] ? messages[0].body : '',
       updated: t.updated_text, archived: !!t.archived, custom: parseCustom(t.custom_json), messages,
-      hasInvoice: invoicedTicketIds.has(t.id)
+      hasInvoice: invoicedTicketIds.has(t.id),
+      scheduledFrom: t.scheduled_from || '', scheduledTo: t.scheduled_to || ''
     };
   };
   const mapTask = t => ({id: t.id, title: t.title, agent: t.agent, due: t.due, priority: t.priority, done: !!t.done, ticket: t.ticket_id});
@@ -741,10 +742,13 @@ async function createTicket(env, user, b) {
   if (b.visit) await validateAgenda(env, b.visit);
   const sla = await env.DB.prepare('SELECT res_hours FROM sla_policies WHERE priority = ?').bind(b.priority).first();
   const now = nowText();
+  // Data de atendimento (de/até) é de preenchimento livre: aceita datas retroativas, sem trava.
+  const scheduledFrom = b.scheduledFrom ? String(b.scheduledFrom).slice(0, 10) : '';
+  const scheduledTo = b.scheduledTo ? String(b.scheduledTo).slice(0, 10) : '';
   const res = await env.DB.prepare(
-    `INSERT INTO tickets (title, client_company, category, priority, status, agent, team, sector_id, unit_id, equipment_id, sla, due_text, created_text, updated_text, custom_json)
-     VALUES (?, ?, ?, ?, 'Novo', 'Não atribuído', ?, ?, ?, ?, 'ok', ?, ?, 'Agora', ?)`
-  ).bind(subject, client.company, b.category, b.priority, sector.name, sector.id, unit ? unit.id : null, equipment ? equipment.id : null, `Vence em ${sla ? sla.res_hours : 24}h`, now, JSON.stringify(custom)).run();
+    `INSERT INTO tickets (title, client_company, category, priority, status, agent, team, sector_id, unit_id, equipment_id, sla, due_text, created_text, updated_text, custom_json, scheduled_from, scheduled_to)
+     VALUES (?, ?, ?, ?, 'Novo', 'Não atribuído', ?, ?, ?, ?, 'ok', ?, ?, 'Agora', ?, ?, ?)`
+  ).bind(subject, client.company, b.category, b.priority, sector.name, sector.id, unit ? unit.id : null, equipment ? equipment.id : null, `Vence em ${sla ? sla.res_hours : 24}h`, now, JSON.stringify(custom), scheduledFrom, scheduledTo).run();
   const id = res.meta.last_row_id;
   await env.DB.prepare(
     'INSERT INTO ticket_messages (id, ticket_id, author, body, time_text, internal, system, seq) VALUES (?, ?, ?, ?, ?, 0, 0, 1)'
@@ -779,7 +783,7 @@ async function patchTicket(env, user, id, b) {
     await postMessage(env, id, 'Sistema', `Responsável alterado para ${agent} por ${user.name}.`, {system: true});
   }
   // Edição dos dados de classificação do chamado (corrige erros de preenchimento).
-  if (b.title !== undefined || b.category !== undefined || b.sector !== undefined || b.priority !== undefined || b.description !== undefined) {
+  if (b.title !== undefined || b.category !== undefined || b.sector !== undefined || b.priority !== undefined || b.description !== undefined || b.scheduledFrom !== undefined || b.scheduledTo !== undefined) {
     need(user, 'configure');
     const sets = [], vals = [];
     if (b.title !== undefined) { sets.push('title = ?'); vals.push(reqStr(b.title, 'Assunto', 5, 160)); }
@@ -796,6 +800,9 @@ async function patchTicket(env, user, id, b) {
       if (!sector) fail(400, 'Selecione um setor ativo.');
       sets.push('sector_id = ?', 'team = ?'); vals.push(sector.id, sector.name);
     }
+    // Datas de atendimento: livres, sem trava de retroatividade.
+    if (b.scheduledFrom !== undefined) { sets.push('scheduled_from = ?'); vals.push(b.scheduledFrom ? String(b.scheduledFrom).slice(0, 10) : ''); }
+    if (b.scheduledTo !== undefined) { sets.push('scheduled_to = ?'); vals.push(b.scheduledTo ? String(b.scheduledTo).slice(0, 10) : ''); }
     if (sets.length) {
       vals.push(id);
       await env.DB.prepare(`UPDATE tickets SET ${sets.join(', ')}, updated_text = 'Agora' WHERE id = ?`).bind(...vals).run();

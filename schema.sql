@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS tickets (
   client_company TEXT NOT NULL,
   category TEXT NOT NULL,
   priority TEXT NOT NULL CHECK (priority IN ('Urgente','Alta','Normal','Baixa')),
-  status TEXT NOT NULL CHECK (status IN ('Novo','Em triagem','Em atendimento','Aguardando cliente','Resolvido')),
+  status TEXT NOT NULL CHECK (status IN ('Novo','Em triagem','Em atendimento','Aguardando cliente','Resolvido','Cancelado')),
   agent TEXT NOT NULL DEFAULT 'Não atribuído',
   team TEXT NOT NULL DEFAULT '',
   sector_id TEXT,
@@ -134,7 +134,9 @@ CREATE TABLE IF NOT EXISTS tickets (
   created_text TEXT NOT NULL DEFAULT '',
   updated_text TEXT NOT NULL DEFAULT '',
   custom_json TEXT NOT NULL DEFAULT '{}',
-  archived INTEGER NOT NULL DEFAULT 0
+  archived INTEGER NOT NULL DEFAULT 0,
+  scheduled_from TEXT NOT NULL DEFAULT '',
+  scheduled_to TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS ticket_messages (

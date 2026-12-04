@@ -138,7 +138,7 @@ td.tid{font-weight:700;color:var(--lilac);white-space:nowrap;font-variant-numeri
 .b-urg{background:var(--danger-soft);color:var(--danger)} .b-alta{background:var(--orange-soft);color:var(--orange)} .b-normal{background:var(--primary-soft);color:var(--lilac)} .b-baixa{background:var(--s3);color:var(--muted)}
 .b-ok{background:var(--ok-soft);color:var(--ok)} .b-warn{background:var(--warn-soft);color:var(--warn)} .b-late{background:var(--danger-soft);color:var(--danger)}
 .b-pend{background:var(--warn-soft);color:var(--warn)} .b-appr{background:var(--ok-soft);color:var(--ok)} .b-ret{background:var(--danger-soft);color:var(--danger)}
-.st-novo{background:var(--primary-soft);color:var(--lilac)} .st-triagem{background:var(--indigo-soft);color:var(--indigo)} .st-atend{background:var(--info-soft);color:var(--info)} .st-aguard{background:var(--warn-soft);color:var(--warn)} .st-resol{background:var(--ok-soft);color:var(--ok)}
+.st-novo{background:var(--primary-soft);color:var(--lilac)} .st-triagem{background:var(--indigo-soft);color:var(--indigo)} .st-atend{background:var(--info-soft);color:var(--info)} .st-aguard{background:var(--warn-soft);color:var(--warn)} .st-resol{background:var(--ok-soft);color:var(--ok)} .st-cancel{background:var(--danger-soft);color:var(--danger)}
 .pill-ok{color:var(--ok)} .pill-late{color:var(--danger)}
 .due{font-size:12px;color:var(--muted);display:block;margin-top:3px}
 .notice{background:var(--primary-soft);border:1px solid rgba(139,92,246,.3);color:var(--text);border-radius:12px;padding:12px 14px;font-size:13.5px;margin:0 0 14px}
@@ -428,7 +428,7 @@ const HIDDEN_SCREENS = ['kanban', 'tarefas', 'nfe', 'sla'];
 const SLA_LABEL = {ok:'Em dia', warning:'Em risco', late:'Vencido'};
 const SLA_CLASS = {ok:'b-ok', warning:'b-warn', late:'b-late'};
 const PRIO_CLASS = {Urgente:'b-urg', Alta:'b-alta', Normal:'b-normal', Baixa:'b-baixa'};
-const STATUS_CLASS = {'Novo':'st-novo', 'Em triagem':'st-triagem', 'Em atendimento':'st-atend', 'Aguardando cliente':'st-aguard', 'Resolvido':'st-resol'};
+const STATUS_CLASS = {'Novo':'st-novo', 'Em triagem':'st-triagem', 'Em atendimento':'st-atend', 'Aguardando cliente':'st-aguard', 'Resolvido':'st-resol', 'Cancelado':'st-cancel'};
 /* Ícones (traço, 24×24). */
 const IC = {
   dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
@@ -467,7 +467,7 @@ const ic = k => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${IC[k] |
 const initials = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 // Datas do servidor vêm como "dd/mm/aaaa, hh:mm".
 const parseBr = s => { const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(s || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
-const aberto = t => t.status !== 'Resolvido';
+const aberto = t => t.status !== 'Resolvido' && t.status !== 'Cancelado';
 const precisaAtencao = t => aberto(t) && (t.sla === 'late' || t.sla === 'warning' || t.priority === 'Urgente');
 
 /* UI local (não persistido) */
@@ -592,7 +592,7 @@ function bars(entries, total, colorFn) {
     return `<div class="bar-row" tabindex="0" data-tip="${n}" data-tip-l="${h(l)} · ${pct(n, total)}% do total"><span title="${h(l)}">${dot}${h(l)}</span><div class="bar-track"><div class="bar-fill" style="width:${n / max * 100}%${c ? `;background:${c}` : ''}"></div></div><strong>${n}</strong></div>`;
   }).join('') + '</div>';
 }
-const STATUS_COLOR = {'Novo':'var(--lilac)', 'Em triagem':'var(--indigo)', 'Em atendimento':'var(--info)', 'Aguardando cliente':'var(--warn)', 'Resolvido':'var(--ok)'};
+const STATUS_COLOR = {'Novo':'var(--lilac)', 'Em triagem':'var(--indigo)', 'Em atendimento':'var(--info)', 'Aguardando cliente':'var(--warn)', 'Resolvido':'var(--ok)', 'Cancelado':'var(--danger)'};
 const PRIO_COLOR = {Urgente:'var(--danger)', Alta:'var(--orange)', Normal:'var(--lilac)', Baixa:'var(--muted)'};
 const CAT_PALETTE = ['var(--lilac)', 'var(--info)', 'var(--orange)', 'var(--ok)', 'var(--indigo)', 'var(--danger)', 'var(--warn)'];
 const catColor = l => CAT_PALETTE[CATEGORIES.indexOf(l) % CAT_PALETTE.length] || 'var(--lilac)';
@@ -646,11 +646,9 @@ function filteredTickets() {
       const d = parseBr(t.created);
       if (!d || (CF.from && d < CF.from) || (CF.to && d > CF.to)) return false;
     }
-    if (CF.quick === 'atencao' && !precisaAtencao(t)) return false;
-    if (CF.quick === 'novos' && !(t.status === 'Novo' || t.status === 'Em triagem')) return false;
     if (CF.quick === 'abertos' && !aberto(t)) return false;
-    if (CF.quick === 'vencidos' && !(aberto(t) && t.sla === 'late')) return false;
-    if (CF.quick === 'meus' && t.agent !== S.me.name) return false;
+    if (CF.quick === 'concluidos' && t.status !== 'Resolvido') return false;
+    if (CF.quick === 'cancelados' && t.status !== 'Cancelado') return false;
     return true;
   });
 }
@@ -750,10 +748,9 @@ function chamadosView() {
     `<button class="btn" data-act="csvTickets">${ic('download')} Exportar CSV</button>${can('receive') && tela('novo') ? `<a class="btn primary" href="#/novo">${ic('plus')} Novo chamado</a>` : ''}`);
   if (atual === 'customizar') return cabeca + tabs + customizarChamadosHtml();
   const base = CF.arch ? S.archivedTickets : S.tickets;
-  const rapidos = [['', 'Todos', base.length], ['atencao', 'Precisam de atenção', base.filter(precisaAtencao).length],
-    ['novos', 'Novos e em triagem', base.filter(t => t.status === 'Novo' || t.status === 'Em triagem').length],
-    ['abertos', 'Não concluídos', base.filter(aberto).length], ['vencidos', 'SLA vencido', base.filter(t => aberto(t) && t.sla === 'late').length],
-    ['meus', 'Atribuídos a mim', base.filter(t => t.agent === S.me.name).length]];
+  const rapidos = [['abertos', 'Abertos', base.filter(aberto).length],
+    ['concluidos', 'Concluídos', base.filter(t => t.status === 'Resolvido').length],
+    ['cancelados', 'Cancelados', base.filter(t => t.status === 'Cancelado').length]];
   const list = filteredTickets();
   const temFiltro = Object.keys(CF0).some(k => CF[k]);
   const nFiltros = ['status', 'cat', 'pri', 'agent', 'from', 'to'].filter(k => CF[k]).length;
@@ -761,7 +758,6 @@ function chamadosView() {
     <div class="card">
       <div class="chips no-print" role="group" aria-label="Filtros rápidos">${rapidos.map(([k, l, n]) => `<button class="chip ${CF.quick === k ? 'on' : ''}" data-act="quickF" data-v="${k}" aria-pressed="${CF.quick === k}">${l} <span class="n">${n}</span></button>`).join('')}</div>
       <form class="filters no-print" onsubmit="return false">
-        <label class="f-q">Buscar<input type="search" data-input="search" placeholder="Número, assunto ou cliente" value="${h(CF.q)}"></label>
         <button type="button" class="btn ftoggle" data-act="toggleF" aria-expanded="${FOPEN}">${ic('search')} ${FOPEN ? 'Ocultar filtros' : 'Mais filtros'}${nFiltros ? ` (${nFiltros})` : ''}</button>
         <div class="fmore ${FOPEN ? 'open' : ''}">
         <label>Status<select data-change="filter" data-k="status">${selectOpts(STATUSES, CF.status, 'Todos')}</select></label>
@@ -796,7 +792,10 @@ function slaInfoHtml(p) {
 }
 function novoView() {
   if (!can('receive')) return pageHead('Novo chamado', '') + '<div class="card empty">Seu perfil não abre chamados.</div>';
-  const anexos = S.ticketFields.filter(f => f.kind === 'attachment'), outros = S.ticketFields.filter(f => f.kind !== 'attachment');
+  const anexos = S.ticketFields.filter(f => f.kind === 'attachment');
+  const PROD_IDS = ['entrada_equipamento', 'quantidade_itens', 'descricao_itens', 'observacao_chamado', 'frete', 'nf_entrada', 'nf_saida'];
+  const outros = S.ticketFields.filter(f => f.kind !== 'attachment' && !PROD_IDS.includes(f.id));
+  const camposProducao = S.ticketFields.filter(f => PROD_IDS.includes(f.id));
   let n = 0;
   const bloco = (titulo, desc, corpo) => `<section class="block"><div class="block-h"><span class="step">${++n}</span><div><h2>${titulo}</h2>${desc ? `<p>${desc}</p>` : ''}</div></div>${corpo}</section>`;
   return pageHead('Novo chamado', 'Registre uma solicitação do cliente.', `<a class="btn ghost" href="#/chamados">Cancelar</a>`) + `
@@ -805,17 +804,20 @@ function novoView() {
       ${bloco('Assunto e descrição', 'Um título curto e os detalhes do que está acontecendo.', `<div class="stack">
         <label>Assunto<input name="title" required minlength="5" maxlength="160" placeholder="Qual é a solicitação?"></label>
         <label>Descrição detalhada<textarea name="description" required maxlength="4000" placeholder="O que aconteceu, desde quando e o que já foi tentado."></textarea></label></div>`)}
-      ${bloco('Classificação e responsável', 'Tipo, setor e prioridade definem a fila e o prazo.', `<div class="grid2">
+      ${bloco('Tipo de chamado', 'Tipo, setor e prioridade definem a fila. Chamados de Produção mostram campos próprios.', `<div class="grid2">
         <label>Tipo de chamado<select name="category" required><option value="">Selecione</option>${selectOpts(CATEGORIES)}</select></label>
-        <label>Setor<select name="sector" required><option value="">Selecione</option>${S.sectors.filter(s => s.active).map(s => `<option value="${h(s.id)}">${h(s.name)}</option>`).join('')}</select></label>
+        <label>Setor<select name="sector" required data-change="sectorPick"><option value="">Selecione</option>${S.sectors.filter(s => s.active).map(s => `<option value="${h(s.id)}">${h(s.name)}</option>`).join('')}</select></label>
         <label>Prioridade<select name="priority" required data-change="prioPick">${selectOpts(PRIORITIES, 'Normal')}</select></label>
-        ${tela('chamados') ? `<label>Responsável<select name="agent">${selectOpts(agents(), '', 'Não atribuído')}</select></label>` : ''}</div>`)}
-      ${outros.length ? bloco('Informações adicionais', '', `<fieldset class="plain"><legend class="sr">Informações adicionais</legend><div class="grid2 optbox">${fieldsHtml(outros, 't_')}</div></fieldset>`) : ''}
+        ${tela('chamados') ? `<label>Responsável<select name="agent">${selectOpts(agents(), '', 'Não atribuído')}</select></label>` : ''}</div>
+        ${outros.length ? `<fieldset class="plain" style="margin-top:12px"><legend class="sr">Informações adicionais</legend><div class="grid2 optbox">${fieldsHtml(outros, 't_')}</div></fieldset>` : ''}
+        <div id="sched-fields" class="grid2" style="margin-top:12px">
+          <label>Data de abertura do chamado<input type="date" name="scheduledFrom"></label>
+          <label>Programação da data de execução<input type="date" name="scheduledTo"></label></div>
+        ${camposProducao.length ? `<fieldset class="plain" id="prod-fields" style="display:none;margin-top:12px"><legend>Dados de produção</legend><div class="grid2 optbox">${fieldsHtml(camposProducao, 't_')}</div></fieldset>` : ''}`)}
       ${bloco('Anexos', anexos.length ? 'Imagem ou PDF, até 5 MB cada.' : '', anexos.length ? `<fieldset class="plain"><legend class="sr">Anexos</legend><div class="grid2 optbox">${fieldsHtml(anexos, 't_')}</div></fieldset>`
         : `<p class="muted" style="margin:0">Nenhum campo de anexo configurado.${can('configure') ? ' Crie um campo do tipo “Anexo” em Chamados → Customizar chamados.' : ''}</p>`)}
-      ${bloco('Prazo e SLA', '', `<div id="sla-info">${slaInfoHtml('Normal')}</div>
-        <div style="margin-top:16px"><label class="inline"><input type="checkbox" name="visit" data-change="toggleVisit"> Gerar visita técnica na agenda ao abrir o chamado</label>
-        <div id="visit-box" style="display:none;margin-top:12px">${agendaFieldsHtml('a_')}</div></div>`)}
+      ${bloco('Agendamento', '', `<label class="inline"><input type="checkbox" name="visit" data-change="toggleVisit"> Gerar visita técnica na agenda ao abrir o chamado</label>
+        <div id="visit-box" style="display:none;margin-top:12px">${agendaFieldsHtml('a_')}</div>`)}
       <div class="form-actions"><a class="btn" href="#/chamados">Cancelar</a><button class="btn primary" type="submit">${ic('check')} Abrir chamado</button></div>
     </form>`;
 }
@@ -1026,13 +1028,13 @@ function detalheView(id) {
   const t = [...S.tickets, ...S.archivedTickets].find(x => x.id === Number(id));
   if (!t) return `<div class="card empty">Chamado não encontrado. <a href="#/chamados">Voltar aos chamados</a></div>`;
   const reps = S.reports.filter(r => r.ticketId === t.id);
-  const canClose = !t.archived && t.status !== 'Resolvido' && can('report') && !reps.some(r => r.status !== 'returned');
+  const canClose = !t.archived && t.status !== 'Resolvido' && t.status !== 'Cancelado' && can('report') && !reps.some(r => r.status !== 'returned');
   const sector = S.sectors.find(s => s.id === t.sectorId);
   const pol = S.sla[t.priority] || {resp: 0, res: 0};
   const thread = t.messages.map(m => m.system
     ? `<div class="ev-sys"><span>${h(m.body)}</span><small>${h(m.time)}</small></div>`
     : `<div class="tm ${m.internal ? 'int' : ''}"><span class="avatar sm ${m.author === t.client || !S.users.some(u => u.name === m.author) ? 'alt' : ''}">${h(initials(m.author))}</span><div class="bubble"><div class="bh"><b>${h(m.author)}</b><small>${h(m.time)}</small>${m.internal ? '<span class="tag">Nota interna</span>' : ''}</div><div class="bb">${h(m.body)}</div></div></div>`).join('');
-  const editavel = can('receive') && !t.archived && t.status !== 'Resolvido';
+  const editavel = can('receive') && !t.archived && t.status !== 'Resolvido' && t.status !== 'Cancelado';
   return `<p class="crumb no-print"><a href="#/chamados">Chamados</a> / #${t.id}</p>
     <div class="ticket-hero">
       <div style="min-width:0;flex:1">
@@ -1064,7 +1066,7 @@ function detalheView(id) {
               </div>
               <div id="repFields" class="stack">${reportFieldsHtml('service')}</div>
               <div class="actions"><button class="btn primary" type="submit">Enviar para validação</button></div>
-            </form>` : (t.status === 'Resolvido' ? '<div class="muted" style="margin-top:8px">Chamado resolvido.</div>' : (can('report') ? '' : '<div class="muted" style="margin-top:8px">Seu perfil não envia relatórios.</div>'))}
+            </form>` : (t.status === 'Resolvido' ? '<div class="muted" style="margin-top:8px">Chamado resolvido.</div>' : (t.status === 'Cancelado' ? '<div class="muted" style="margin-top:8px">Chamado cancelado.</div>' : (can('report') ? '' : '<div class="muted" style="margin-top:8px">Seu perfil não envia relatórios.</div>')))}
         </div>
         ${agendaTicketHtml(t)}
       </div>
@@ -1468,7 +1470,7 @@ function integracoesTabHtml(c) {
 }
 function usuariosTabHtml(c) {
   return `<div class="card"><h2>Usuários</h2><div class="table-scroll"><table><thead><tr><th>Nome</th><th>Email</th><th>Perfil</th><th>Status</th><th></th></tr></thead><tbody>
-    ${S.users.map(x => `<tr><td>${h(x.name)}</td><td>${h(x.email)}</td><td>${c && S.profiles.length && x.id !== S.me.id ? `<select data-change="setUserProfile" data-id="${h(x.id)}" aria-label="Perfil de ${h(x.name)}">${S.profiles.map(p => `<option value="${h(p.id)}" ${p.id === x.profileId ? 'selected' : ''}>${h(p.name)}</option>`).join('')}</select>` : h(x.profileName)}</td><td><span class="badge ${x.active ? 'b-ok' : ''}">${x.active ? 'Ativo' : 'Inativo'}</span></td><td>${c ? `<button class="btn sm" data-act="toggleAviso" data-id="${h(x.id)}" data-v="${x.notifyChamados ? '0' : '1'}">${x.notifyChamados ? 'Aviso: sim' : 'Aviso: não'}</button> ` : ''}${c && x.id !== S.me.id ? `<button class="btn sm" data-act="toggleUser" data-id="${h(x.id)}" data-v="${x.active ? '0' : '1'}">${x.active ? 'Desativar' : 'Reativar'}</button>` : ''}</td></tr>`).join('')}
+    ${S.users.map(x => `<tr><td>${h(x.name)}</td><td>${h(x.email)}</td><td>${c && S.profiles.length && x.id !== S.me.id ? `<select data-change="setUserProfile" data-id="${h(x.id)}" aria-label="Perfil de ${h(x.name)}">${S.profiles.map(p => `<option value="${h(p.id)}" ${p.id === x.profileId ? 'selected' : ''}>${h(p.name)}</option>`).join('')}</select>` : h(x.profileName)}</td><td><span class="badge ${x.active ? 'b-ok' : ''}">${x.active ? 'Ativo' : 'Inativo'}</span></td><td>${c ? `<button class="btn sm" data-act="toggleAviso" data-id="${h(x.id)}" data-v="${x.notifyChamados ? '0' : '1'}">${x.notifyChamados ? 'Aviso: sim' : 'Aviso: não'}</button> ` : ''}${c && x.id !== S.me.id ? `<button class="btn sm" data-act="toggleUser" data-id="${h(x.id)}" data-v="${x.active ? '0' : '1'}">${x.active ? 'Desativar' : 'Reativar'}</button> ` : ''}${c && x.id !== S.me.id ? `<button class="btn sm" data-act="excluirUsuario" data-id="${h(x.id)}" data-name="${h(x.name)}">${ic('trash')} Excluir</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div></div>
     ${c ? `<div class="card"><h2>Novo perfil de usuário</h2>
       <form class="grid2" data-form="user">
@@ -1704,7 +1706,7 @@ function render() {
 const FORMS = {
   async newTicket(f) {
     const d = Object.fromEntries(new FormData(f));
-    const payload = {title: d.title, client: d.client, category: d.category, sector: d.sector, priority: d.priority, description: d.description, unitId: d.unitId || '', equipmentId: d.equipmentId || ''};
+    const payload = {title: d.title, client: d.client, category: d.category, sector: d.sector, priority: d.priority, description: d.description, unitId: d.unitId || '', equipmentId: d.equipmentId || '', scheduledFrom: d.scheduledFrom || '', scheduledTo: d.scheduledTo || ''};
     payload.custom = collectFields(f, S.ticketFields, 't_');
     if (f.elements.visit.checked) payload.visit = agendaPayload(f, 'a_');
     const r = await api('POST', '/api/tickets', payload);
@@ -1859,6 +1861,13 @@ const FORMS = {
 const CHANGES = {
   docUpload: el => docUpload(el),
   prioPick(el) { const box = $('#sla-info'); if (box) box.innerHTML = slaInfoHtml(el.value); },
+  sectorPick(el) {
+    const s = S.sectors.find(x => x.id === el.value);
+    const isProd = !!s && s.name === 'Produção';
+    const prod = $('#prod-fields'), sched = $('#sched-fields');
+    if (prod) prod.style.display = isProd ? 'block' : 'none';
+    if (sched) sched.style.display = isProd ? 'none' : 'grid';
+  },
   setUserProfile(el) { return act(() => api('PATCH', `/api/users/${el.dataset.id}`, {profileId: el.value}).then(() => 'Perfil do usuário atualizado.')); },
   filter(el) { CF[el.dataset.k] = el.value; },
   agTec(el) { AG.tec = el.value; },
@@ -2034,6 +2043,10 @@ const ACTS = {
   toggleUser(el) {
     const active = el.dataset.v === '1';
     return act(() => api('PATCH', `/api/users/${el.dataset.id}`, {active}).then(() => active ? 'Usuário reativado.' : 'Usuário desativado.'));
+  },
+  async excluirUsuario(el) {
+    if (!(await ask('Excluir usuário', `O login de ${el.dataset.name} será apagado e não poderá mais acessar o sistema. Chamados e relatórios já feitos por ele continuam no histórico, só o acesso é removido. Essa ação não pode ser desfeita.`, 'Excluir', true))) return;
+    return act(() => api('DELETE', `/api/users/${el.dataset.id}`, {}).then(() => 'Usuário excluído.'));
   },
   rmExtra(el) { el.closest('.extra-row').remove(); },
   copyLink(el) {
