@@ -6,10 +6,8 @@ UPDATE sectors SET name = 'Engenharia'          WHERE id = 'external';
 -- Remove o campo "Departamento" (redundante com Tipo de chamado/Setor).
 DELETE FROM ticket_fields WHERE id = 'departamento';
 
--- "Motivo da solicitação" é absorvido por "Tipo de solicitação" (todas as opções juntas).
-UPDATE ticket_fields
-  SET options_json = '{"list": ["Chamado técnico", "Entrada de equipamento", "Saída de equipamento", "Orçamento", "Aferição", "Atendimento Remoto", "Calibração", "Instalação de Balanças", "Instalação de Molduras", "Manutenção Corretiva", "Manutenção Preventiva", "Visita técnica"], "free": true}'
-  WHERE id = 'tipo_solicitacao';
+-- "Motivo da solicitação" deixa de existir como campo próprio: suas opções agora são o "Tipo de chamado"
+-- (categoria principal do chamado, ver CATEGORIES no worker.js). "Tipo de solicitação" fica como estava.
 DELETE FROM ticket_fields WHERE id = 'motivo_solicitacao';
 
 -- "Entrada de equipamento" volta a esse nome: agora é específico de chamados de Produção.

@@ -638,7 +638,7 @@ INSERT OR IGNORE INTO report_fields (template_id, id, label, kind, required, pos
 
 INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('tipo_atendimento', 'Qual tipo de atendimento?', 'select', 0, 1002, '{"list": ["Presencial", "Remoto", "Em bancada", "Telefone"], "free": true}');
 INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('contato_cliente', 'Contato de cliente', 'select', 0, 1004, '{"list": [], "free": true}');
-INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('tipo_solicitacao', 'Tipo de solicitação', 'select', 0, 1005, '{"list": ["Chamado técnico", "Entrada de equipamento", "Saída de equipamento", "Orçamento", "Aferição", "Atendimento Remoto", "Calibração", "Instalação de Balanças", "Instalação de Molduras", "Manutenção Corretiva", "Manutenção Preventiva", "Visita técnica"], "free": true}');
+INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('tipo_solicitacao', 'Tipo de solicitação', 'select', 0, 1005, '{"list": ["Chamado técnico", "Entrada de equipamento", "Saída de equipamento", "Orçamento"], "free": true}');
 INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('entrada_equipamento', 'Entrada de equipamento', 'date', 0, 1006, '{"list": [], "free": false}');
 INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('cidade', 'Cidade', 'text', 0, 1007, '{"list": [], "free": false}');
 INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('quantidade_itens', 'Quantidade de itens', 'number', 0, 1008, '{"list": [], "free": false}');

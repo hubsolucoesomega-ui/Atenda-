@@ -100,12 +100,15 @@ body.busy #progress{opacity:1;animation:prog 1.1s ease-in-out infinite}
 .card-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
 .card-head h2{margin:0}
 .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
-.kgrid{display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:18px}
-.kpi{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px 16px 14px;display:flex;flex-direction:column;gap:2px;text-align:left;color:inherit;font:inherit}
+.kgrid{display:grid;gap:12px;grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:18px}
+.kpi{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px;display:flex;flex-direction:row;align-items:center;gap:10px;text-align:left;color:inherit;font:inherit}
+.kpi .ki{flex:none}
+.kpi strong{font-size:19px;line-height:1.1}
+.kpi span:last-child{font-size:12px;color:var(--muted);line-height:1.2}
 .grid .kpi{background:var(--s2);border-color:transparent}
 button.kpi,a.kpi{cursor:pointer;transition:border-color .15s,transform .15s}
 button.kpi:hover,a.kpi:hover{border-color:var(--border2);transform:translateY(-1px);color:inherit}
-.kpi .ki{width:34px;height:34px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;margin-bottom:8px;background:var(--primary-soft);color:var(--lilac)}
+.kpi .ki{width:34px;height:34px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;background:var(--primary-soft);color:var(--lilac)}
 .kpi strong{display:block;font-size:28px;font-weight:750;line-height:1.1;font-variant-numeric:tabular-nums}
 .kpi span{color:var(--muted);font-size:13px}
 .k-ok .ki{background:var(--ok-soft);color:var(--ok)} .k-warn .ki{background:var(--warn-soft);color:var(--warn)} .k-late .ki{background:var(--danger-soft);color:var(--danger)} .k-info .ki{background:var(--info-soft);color:var(--info)} .k-orange .ki{background:var(--orange-soft);color:var(--orange)} .k-indigo .ki{background:var(--indigo-soft);color:var(--indigo)}
@@ -342,7 +345,7 @@ body.auth .wrap{max-width:none;padding:0}
 .spinner{width:30px;height:30px;border-radius:50%;border:3px solid var(--s3);border-top-color:var(--primary);animation:spin .8s linear infinite}
 
 /* Responsivo */
-@media (max-width:1180px){.dash,.desk{grid-template-columns:1fr}.kgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.filters .f-q{grid-column:1/-1}}
+@media (max-width:1180px){.dash,.desk{grid-template-columns:1fr}.kgrid{grid-template-columns:repeat(3,minmax(0,1fr))}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.filters .f-q{grid-column:1/-1}}
 @media (max-width:960px){
   .layout{grid-template-columns:1fr}
   aside.side{position:fixed;left:0;top:0;bottom:0;width:276px;z-index:60;transform:translateX(-100%);transition:transform .22s ease}
@@ -358,10 +361,10 @@ body.auth .wrap{max-width:none;padding:0}
 @media (max-width:640px){
   h1{font-size:21px}
   input,select,textarea{font-size:16px}
-  .kgrid{gap:10px}
-  .kpi{padding:13px}
-  .kpi strong{font-size:23px}
-  .kpi .ki{width:30px;height:30px;margin-bottom:6px}
+  .kgrid{gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kpi{padding:9px 12px}
+  .kpi strong{font-size:17px}
+  .kpi .ki{width:28px;height:28px}
   .filters{grid-template-columns:1fr}
   .ftoggle{display:inline-flex;justify-content:center}
   .fmore{display:none}
@@ -700,16 +703,11 @@ function dashView() {
   const go = (k, v) => ch ? `data-act="kpiGo" data-k="${k}" data-v="${h(v)}"` : '';
   const kpis = `<div class="kgrid">
     ${kpi('', 'chamados', T.length, 'Total de chamados', go('quick', ''))}
-    ${kpi('k-indigo', 'inbox', by('Novo') + by('Em triagem'), 'Em aberto (novos e em triagem)', go('quick', 'novos'))}
+    ${kpi('k-indigo', 'inbox', abertos.length, 'Chamados abertos', go('quick', 'abertos'))}
     ${kpi('k-info', 'play', by('Em atendimento'), 'Em andamento', go('status', 'Em atendimento'))}
-    ${kpi('k-warn', 'hourglass', by('Aguardando cliente'), 'Aguardando cliente', go('status', 'Aguardando cliente'))}
-    ${kpi('k-ok', 'check', by('Resolvido'), 'Concluídos', go('status', 'Resolvido'))}
-    ${kpi('k-late', 'alert', vencidos, 'SLA vencido', go('quick', 'vencidos'))}
+    ${kpi('k-ok', 'check', by('Resolvido'), 'Concluídos', go('quick', 'concluidos'))}
     ${kpi('k-orange', 'relatorios', pending, 'Relatórios aguardando validação', tela('relatorios') ? 'href="#/relatorios"' : '')}
-    ${kpi('', 'nfe', S.invoices.length, 'NF-e demonstrativas', tela('nfe') ? 'href="#/nfe"' : '')}
   </div>`;
-  const tr = trendHtml();
-  const periodo = `<div class="chips" style="margin:0" role="group" aria-label="Período">${[7, 30, 90].map(d => `<button class="chip ${DP === d ? 'on' : ''}" data-act="dashP" data-v="${d}" aria-pressed="${DP === d}">${d} dias</button>`).join('')}</div>`;
   const so = abertos.filter(t => t.sla === 'ok').length, sw = abertos.filter(t => t.sla === 'warning').length, sn = abertos.length;
   const seg = (n, c, l) => n ? `<span style="width:${n / sn * 100}%;background:${c}" data-tip="${n}" data-tip-l="${l}"></span>` : '';
   const sev = {late: 0, warning: 1, ok: 2};
@@ -723,19 +721,14 @@ function dashView() {
   if (tela('relatorios')) qa.push(`<a class="btn" href="#/relatorios">${ic('relatorios')} Relatórios</a>`);
   if (ch) qa.push(`<button class="btn" data-act="csvTickets">${ic('download')} Exportar CSV</button>`);
   return pageHead('Dashboard', 'Visão gerencial e operacional do atendimento.') + kpis + `
-    <div class="dash">
-      <div class="col-stack">
-        <div class="card"><div class="card-head"><div><h2>Evolução dos chamados</h2><span class="muted">${tr.total} aberto(s) nos últimos ${DP} dias</span></div>${periodo}</div>${tr.html}</div>
+    <div class="col-stack">
+      ${qa.length ? `<div class="card"><h2>Ações rápidas</h2><div class="quick">${qa.join('')}</div></div>` : ''}
+      <div class="card"><div class="card-head"><h2>Visão geral de SLA</h2>${tela('sla') ? '<a class="btn ghost sm" href="#/sla">Políticas</a>' : ''}</div>
+        ${sn ? `<div><span class="hero-n">${pct(so, sn)}%</span> <span class="muted">dos ${sn} chamados em aberto estão em dia</span></div>
+        <div class="meter">${seg(so, '#34d399', 'em dia')}${seg(sw, '#fbbf24', 'em risco')}${seg(vencidos, '#f87171', 'vencidos')}</div>
+        <div class="legend"><span><i style="background:#34d399"></i>Em dia ${so}</span><span><i style="background:#fbbf24"></i>Em risco ${sw}</span><span><i style="background:#f87171"></i>Vencido ${vencidos}</span></div>` : '<p class="muted" style="margin:0">Nenhum chamado em aberto.</p>'}
       </div>
-      <div class="col-stack">
-        ${qa.length ? `<div class="card"><h2>Ações rápidas</h2><div class="quick">${qa.join('')}</div></div>` : ''}
-        <div class="card"><div class="card-head"><h2>Visão geral de SLA</h2>${tela('sla') ? '<a class="btn ghost sm" href="#/sla">Políticas</a>' : ''}</div>
-          ${sn ? `<div><span class="hero-n">${pct(so, sn)}%</span> <span class="muted">dos ${sn} chamados em aberto estão em dia</span></div>
-          <div class="meter">${seg(so, '#34d399', 'em dia')}${seg(sw, '#fbbf24', 'em risco')}${seg(vencidos, '#f87171', 'vencidos')}</div>
-          <div class="legend"><span><i style="background:#34d399"></i>Em dia ${so}</span><span><i style="background:#fbbf24"></i>Em risco ${sw}</span><span><i style="background:#f87171"></i>Vencido ${vencidos}</span></div>` : '<p class="muted" style="margin:0">Nenhum chamado em aberto.</p>'}
-        </div>
-        <div class="card"><h2>Próximos vencimentos</h2>${miniList(venc, t => `<span class="badge dot ${SLA_CLASS[t.sla]}">${SLA_LABEL[t.sla]}</span>`, 'Nenhum chamado em risco de SLA.', t => `${t.client} · ${t.due}`)}</div>
-      </div>
+      <div class="card"><h2>Próximos vencimentos</h2>${miniList(venc, t => `<span class="badge dot ${SLA_CLASS[t.sla]}">${SLA_LABEL[t.sla]}</span>`, 'Nenhum chamado em risco de SLA.', t => `${t.client} · ${t.due}`)}</div>
     </div>
     <div class="card"><div class="card-head"><h2>Últimos chamados</h2>${ch ? '<a class="btn ghost sm" href="#/chamados">Ver todos</a>' : ''}</div>${ticketTable(T.slice(0, 6))}</div>`;
 }
@@ -804,10 +797,10 @@ function novoView() {
       ${bloco('Assunto e descrição', 'Um título curto e os detalhes do que está acontecendo.', `<div class="stack">
         <label>Assunto<input name="title" required minlength="5" maxlength="160" placeholder="Qual é a solicitação?"></label>
         <label>Descrição detalhada<textarea name="description" required maxlength="4000" placeholder="O que aconteceu, desde quando e o que já foi tentado."></textarea></label></div>`)}
-      ${bloco('Tipo de chamado', 'Tipo, setor e prioridade definem a fila. Chamados de Produção mostram campos próprios.', `<div class="grid2">
+      ${bloco('Tipo de chamado', 'Tipo e setor definem a fila. Chamados de Produção mostram campos próprios.', `<div class="grid2">
         <label>Tipo de chamado<select name="category" required><option value="">Selecione</option>${selectOpts(CATEGORIES)}</select></label>
         <label>Setor<select name="sector" required data-change="sectorPick"><option value="">Selecione</option>${S.sectors.filter(s => s.active).map(s => `<option value="${h(s.id)}">${h(s.name)}</option>`).join('')}</select></label>
-        <label>Prioridade<select name="priority" required data-change="prioPick">${selectOpts(PRIORITIES, 'Normal')}</select></label>
+        <input type="hidden" name="priority" value="Normal">
         ${tela('chamados') ? `<label>Responsável<select name="agent">${selectOpts(agents(), '', 'Não atribuído')}</select></label>` : ''}</div>
         ${outros.length ? `<fieldset class="plain" style="margin-top:12px"><legend class="sr">Informações adicionais</legend><div class="grid2 optbox">${fieldsHtml(outros, 't_')}</div></fieldset>` : ''}
         <div id="sched-fields" class="grid2" style="margin-top:12px">

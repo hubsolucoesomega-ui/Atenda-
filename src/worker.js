@@ -2,7 +2,7 @@
 // Todas as regras de negócio e de permissão são aplicadas aqui, no servidor.
 
 /* ==================== Constantes ==================== */
-const CATEGORIES = ['Acesso', 'Integração', 'Cadastro', 'Financeiro', 'Erro técnico', 'Comercial'];
+const CATEGORIES = ['Aferição', 'Atendimento Remoto', 'Calibração', 'Instalação de Balanças', 'Instalação de Molduras', 'Manutenção Corretiva', 'Manutenção Preventiva', 'Visita técnica'];
 const STATUSES = ['Novo', 'Em triagem', 'Em atendimento', 'Aguardando cliente', 'Resolvido', 'Cancelado'];
 const PRIORITIES = ['Urgente', 'Alta', 'Normal', 'Baixa'];
 const SECTOR_TYPES = ['Loja', 'Interno', 'Externo'];
