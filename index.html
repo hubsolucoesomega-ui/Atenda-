@@ -708,8 +708,6 @@ function dashView() {
     ${kpi('k-ok', 'check', by('Resolvido'), 'Concluídos', go('quick', 'concluidos'))}
     ${kpi('k-orange', 'relatorios', pending, 'Relatórios aguardando validação', tela('relatorios') ? 'href="#/relatorios"' : '')}
   </div>`;
-  const so = abertos.filter(t => t.sla === 'ok').length, sw = abertos.filter(t => t.sla === 'warning').length, sn = abertos.length;
-  const seg = (n, c, l) => n ? `<span style="width:${n / sn * 100}%;background:${c}" data-tip="${n}" data-tip-l="${l}"></span>` : '';
   const sev = {late: 0, warning: 1, ok: 2};
   const venc = abertos.filter(t => t.sla !== 'ok').sort((a, b) => sev[a.sla] - sev[b.sla] || a.id - b.id).slice(0, 5);
   const prio = abertos.filter(t => t.priority === 'Urgente' || t.priority === 'Alta').sort((a, b) => PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) || b.id - a.id).slice(0, 5);
@@ -723,11 +721,6 @@ function dashView() {
   return pageHead('Dashboard', 'Visão gerencial e operacional do atendimento.') + kpis + `
     <div class="col-stack">
       ${qa.length ? `<div class="card"><h2>Ações rápidas</h2><div class="quick">${qa.join('')}</div></div>` : ''}
-      <div class="card"><div class="card-head"><h2>Visão geral de SLA</h2>${tela('sla') ? '<a class="btn ghost sm" href="#/sla">Políticas</a>' : ''}</div>
-        ${sn ? `<div><span class="hero-n">${pct(so, sn)}%</span> <span class="muted">dos ${sn} chamados em aberto estão em dia</span></div>
-        <div class="meter">${seg(so, '#34d399', 'em dia')}${seg(sw, '#fbbf24', 'em risco')}${seg(vencidos, '#f87171', 'vencidos')}</div>
-        <div class="legend"><span><i style="background:#34d399"></i>Em dia ${so}</span><span><i style="background:#fbbf24"></i>Em risco ${sw}</span><span><i style="background:#f87171"></i>Vencido ${vencidos}</span></div>` : '<p class="muted" style="margin:0">Nenhum chamado em aberto.</p>'}
-      </div>
       <div class="card"><h2>Próximos vencimentos</h2>${miniList(venc, t => `<span class="badge dot ${SLA_CLASS[t.sla]}">${SLA_LABEL[t.sla]}</span>`, 'Nenhum chamado em risco de SLA.', t => `${t.client} · ${t.due}`)}</div>
     </div>
     <div class="card"><div class="card-head"><h2>Últimos chamados</h2>${ch ? '<a class="btn ghost sm" href="#/chamados">Ver todos</a>' : ''}</div>${ticketTable(T.slice(0, 6))}</div>`;
