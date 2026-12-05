@@ -820,14 +820,14 @@ function novoView() {
         <div id="guide-tip"></div>
         ${outros.length ? `<fieldset class="plain" style="margin-top:12px"><legend class="sr">Informações adicionais</legend><div class="grid2 optbox">${fieldsHtml(outros, 't_')}</div></fieldset>` : ''}
         <div id="sched-fields" class="grid2" style="margin-top:12px">
-          <label>Data de abertura do chamado<input type="date" name="scheduledFrom"></label>
-          <label>Programação de execução · De<input type="date" name="scheduledTo"></label>
+          <label>Data de abertura do chamado<input type="date" name="scheduledFrom" value="${todayIso()}" data-change="visitDate"></label>
+          <label>Programação de execução · De<input type="date" name="scheduledTo" data-change="visitDate"></label>
           <label>Programação de execução · Até<input type="date" name="execTo"></label></div>
         ${camposProducao.length ? `<fieldset class="plain" id="prod-fields" style="display:none;margin-top:12px"><legend>Dados de produção</legend><div class="grid2 optbox">${fieldsHtml(camposProducao, 't_')}</div></fieldset>` : ''}`)}
       ${bloco('Anexos', anexos.length ? 'Imagem ou PDF, até 5 MB cada.' : '', anexos.length ? `<fieldset class="plain"><legend class="sr">Anexos</legend><div class="grid2 optbox">${fieldsHtml(anexos, 't_')}</div></fieldset>`
         : `<p class="muted" style="margin:0">Nenhum campo de anexo configurado.${can('configure') ? ' Crie um campo do tipo “Anexo” em Chamados → Customizar chamados.' : ''}</p>`)}
       ${bloco('Agendamento', '', `<label class="inline"><input type="checkbox" name="visit" data-change="toggleVisit"> Gerar visita técnica na agenda ao abrir o chamado</label>
-        <div id="visit-box" style="display:none;margin-top:12px">${agendaFieldsHtml('a_')}</div>`)}
+        <div id="visit-box" style="display:none;margin-top:12px"><p id="visit-hint" class="muted" style="margin:0 0 8px">${visitHintHtml(todayIso(), '')}</p>${agendaFieldsHtml('a_')}</div>`)}
       <div class="form-actions"><a class="btn" href="#/chamados">Cancelar</a><button class="btn primary" type="submit">${ic('check')} Abrir chamado</button></div>
     </form>`;
 }
@@ -1181,10 +1181,15 @@ function autopagTicketHtml(t) {
     </form>` : '<p class="muted">Nenhuma despesa lançada.</p>'}
   </div>`;
 }
+/* Aviso com as datas de abertura e execução, mostrado acima da visita do técnico. */
+function visitHintHtml(abertura, execucao) {
+  const f = iso => iso ? fmtDate(iso) : '—';
+  return `Abertura: <strong>${f(abertura)}</strong> · Execução: <strong>${f(execucao)}</strong>`;
+}
 function agendaFieldsHtml(p) {
   return `<div class="grid2">
     <label>Tipo de tarefa<select name="${p}type">${selectOpts(AGENDA_TYPES, AGENDA_TYPES[0])}</select></label>
-    <label>Data<input type="date" name="${p}date" value="${todayIso()}"></label>
+    <label>Data<input type="date" name="${p}date" value="${todayIso()}" data-change="visitTouched"></label>
     <label>Hora<input type="time" name="${p}time" value="09:00"></label>
     <label>Técnico<select name="${p}technician">${selectOpts(agents(), S.me.name, 'Selecione')}</select></label>
     <label style="grid-column:1/-1">Endereço (em branco usa o endereço do cliente)<input name="${p}address" maxlength="255" placeholder="Rua, número, bairro, cidade"></label>
@@ -1209,12 +1214,22 @@ function googleAgendaUrl(a, t) {
   });
   return 'https://calendar.google.com/calendar/render?' + params.toString();
 }
+/* Botões de contato do técnico da visita: WhatsApp (telefone do colaborador) e e-mail (cadastro do usuário). */
+function techContactHtml(a, t) {
+  const c = (S.techContacts || {})[a.technician] || {};
+  const digits = String(c.phone || '').replace(/\D/g, '');
+  const msg = `Olá, ${a.technician}! Visita agendada: ${a.taskType} · Chamado #${t.id} (${t.client}) em ${fmtDate(a.date)} às ${a.time}. Endereço: ${a.address || 'endereço do cliente'}.`;
+  const wa = digits ? `<a class="btn sm" target="_blank" rel="noopener" href="${h(`https://wa.me/${digits.length === 10 || digits.length === 11 ? '55' + digits : digits}?text=${encodeURIComponent(msg)}`)}">${ic('check')} WhatsApp do técnico</a>` : '<span class="muted" style="font-size:12.5px">Cadastre o telefone do técnico no colaborador.</span>';
+  const mail = c.email ? `<a class="btn sm" href="${h(`mailto:${c.email}?subject=${encodeURIComponent(`Visita agendada · Chamado #${t.id}`)}&body=${encodeURIComponent(msg)}`)}">E-mail ao técnico</a>` : '';
+  return `<div class="actions" style="margin-top:6px;gap:6px;flex-wrap:wrap">${wa}${mail}</div>`;
+}
 function agendaTicketHtml(t) {
   const items = S.agenda.filter(a => a.ticketId === t.id);
   return `<div class="card"><h2>Agenda deste chamado</h2>
     ${items.length ? items.map(a => `<div class="cardk" style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;align-items:center">
       <div><strong>${fmtDate(a.date)} · ${h(a.time)} · ${h(a.taskType)}</strong><div class="muted">${h(a.technician)} · ${h(a.address || 'Sem endereço')}</div>
-        <a class="btn sm" style="margin-top:6px" target="_blank" rel="noopener" href="${h(googleAgendaUrl(a, t))}">Adicionar ao Google Agenda</a></div>
+        <a class="btn sm" style="margin-top:6px" target="_blank" rel="noopener" href="${h(googleAgendaUrl(a, t))}">Adicionar ao Google Agenda</a>
+        ${techContactHtml(a, t)}</div>
       <select data-change="agendaStatus" data-id="${h(a.id)}" aria-label="Status do agendamento" ${can('receive') ? '' : 'disabled'}>${selectOpts(AGENDA_STATUS, a.status)}</select></div>`).join('') : '<div class="muted">Nenhuma visita agendada.</div>'}
     ${can('receive') && !t.archived && t.status !== 'Resolvido' ? `<h3>Agendar visita</h3><form class="stack" data-form="agenda" data-id="${t.id}">${agendaFieldsHtml('a_')}<div class="actions"><button class="btn primary" type="submit">Agendar</button></div></form>` : ''}
   </div>`;
@@ -2107,6 +2122,16 @@ const FORMS = {
 };
 const CHANGES = {
   docUpload: el => docUpload(el),
+  // A data da visita acompanha a execução (ou a abertura, se não houver execução), enquanto ela não for alterada à mão.
+  visitDate(el) {
+    const f = el.form; if (!f) return;
+    const abertura = f.elements.scheduledFrom ? f.elements.scheduledFrom.value : '';
+    const execucao = f.elements.scheduledTo ? f.elements.scheduledTo.value : '';
+    const visita = f.elements.a_date;
+    if (visita && visita.dataset.touched !== '1') visita.value = execucao || abertura;
+    const hint = $('#visit-hint'); if (hint) hint.innerHTML = visitHintHtml(abertura, execucao);
+  },
+  visitTouched(el) { el.dataset.touched = '1'; },
   prioPick(el) { const box = $('#sla-info'); if (box) box.innerHTML = slaInfoHtml(el.value); },
   sectorPick(el) {
     const s = S.sectors.find(x => x.id === el.value);
