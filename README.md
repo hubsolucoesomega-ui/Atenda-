@@ -34,7 +34,13 @@ atenda-gratis/
 ├── migracao-v13.sql      # remove o campo "Prioridade" duplicado dos chamados (rodar uma vez)
 ├── migracao-v14.sql      # renomeia "Entrada de equipamento" para "Abertura do chamado" e adiciona anexo (imagem/PDF) no chamado (rodar uma vez)
 ├── migracao-v15.sql      # novo status "Cancelado" e datas de atendimento (de/até) no chamado (rodar uma vez)
-├── migracao-v16.sql      # setores viram Produção/Assistência Técnica/Engenharia; une "Motivo da solicitação" em "Tipo de solicitação"; remove "Departamento" (rodar uma vez)
+├── migracao-v16.sql      # setores viram Produção/Assistência Técnica/Engenharia; remove "Motivo da solicitação" (suas opções viram o Tipo de chamado); remove "Departamento" (rodar uma vez)
+├── migracao-v17.sql      # programação de execução vira intervalo (De/Até); reordena campos do Novo Chamado (rodar uma vez)
+├── migracao-v18.sql      # cria a tabela de Despesas de viagem (Autopag) (rodar uma vez)
+├── migracao-v19.sql      # cria a tabela de EPIs e exames do chamado + tela restrita de RH (rodar uma vez)
+├── migracao-v20.sql      # assistente de IA: resumo de chamados, análise de recorrência e tutoriais de autoatendimento (rodar uma vez)
+├── migracao-v21.sql      # e-mail ao cliente (Resend): envia o relatório de encerramento validado por e-mail (rodar uma vez)
+├── migracao-v22.sql      # Google Agenda automática (OAuth): cria/atualiza o evento sozinho ao agendar uma visita (rodar uma vez)
 ├── scripts/hash-password.mjs  # gera hash para trocar senhas
 ├── wrangler.toml         # configuração do Worker e do banco
 └── package.json
@@ -365,6 +371,12 @@ npx wrangler d1 execute atenda --remote --file=migracao-v13.sql
 npx wrangler d1 execute atenda --remote --file=migracao-v14.sql
 npx wrangler d1 execute atenda --remote --file=migracao-v15.sql
 npx wrangler d1 execute atenda --remote --file=migracao-v16.sql
+npx wrangler d1 execute atenda --remote --file=migracao-v17.sql
+npx wrangler d1 execute atenda --remote --file=migracao-v18.sql
+npx wrangler d1 execute atenda --remote --file=migracao-v19.sql
+npx wrangler d1 execute atenda --remote --file=migracao-v20.sql
+npx wrangler d1 execute atenda --remote --file=migracao-v21.sql
+npx wrangler d1 execute atenda --remote --file=migracao-v22.sql
 ```
 
 No Cloudflare, pelo console do D1 (aba Console), cole o conteúdo de cada arquivo de migração (na ordem) e execute.

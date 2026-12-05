@@ -6,6 +6,9 @@
 <title>ATENDA</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#070a1c">
+<!-- Exportação de relatórios: SheetJS (Excel) e jsPDF (PDF), carregados sob demanda ao clicar em exportar. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
 <style>
 :root{color-scheme:dark;
 --bg:#070a1c;--side:#090d22;--surface:#0f1433;--s2:#151b42;--s3:#1d2453;--input:#0b1030;
@@ -99,6 +102,13 @@ body.busy #progress{opacity:1;animation:prog 1.1s ease-in-out infinite}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;margin-bottom:18px}
 .card-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
 .card-head h2{margin:0}
+.card.collapse{padding:0}
+.card.collapse summary{list-style:none;cursor:pointer;padding:20px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.card.collapse summary::-webkit-details-marker{display:none}
+.card.collapse summary h2{margin:0;display:flex;align-items:center;gap:8px}
+.card.collapse summary h2::before{content:'';width:9px;height:9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg);transition:transform .15s;flex:none}
+.card.collapse[open] summary h2::before{transform:rotate(45deg)}
+.card.collapse .collapse-body{padding:0 20px 20px}
 .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
 .kgrid{display:grid;gap:12px;grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:18px}
 .kpi{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px;display:flex;flex-direction:row;align-items:center;gap:10px;text-align:left;color:inherit;font:inherit}
@@ -168,6 +178,12 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--primary);padding:
 input[type=file]{padding:8px;font-size:13px}
 input[type=file]::file-selector-button{font:inherit;font-weight:600;border:1px solid var(--border2);background:var(--s2);color:var(--text);border-radius:8px;padding:6px 10px;margin-right:10px;cursor:pointer}
 textarea{min-height:96px;resize:vertical}
+.mic-field{position:relative}
+.mic-field textarea{width:100%;padding-right:46px}
+.mic-btn{position:absolute;right:8px;bottom:8px;width:30px;height:30px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--s2);border:1px solid var(--border);color:var(--muted);cursor:pointer;padding:0}
+.mic-btn svg{width:16px;height:16px}
+.mic-btn.rec{background:var(--danger-soft);color:var(--danger);border-color:var(--danger);animation:micpulse 1.2s ease-in-out infinite}
+@keyframes micpulse{0%,100%{box-shadow:0 0 0 0 rgba(248,113,113,.4)}50%{box-shadow:0 0 0 6px rgba(248,113,113,0)}}
 fieldset{border:1px solid var(--border);border-radius:12px;padding:14px;margin:0;min-width:0}
 fieldset.plain{border:0;padding:0}
 .optbox{gap:12px}
@@ -291,6 +307,7 @@ a.mi:hover .mt{color:var(--lilac)}
 .kid{font-weight:700;color:var(--lilac);font-size:12.5px}
 
 .dl{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin:0 0 14px}
+.dl.report-lines{grid-template-columns:1fr}
 .dl div{background:var(--s2);border-radius:10px;padding:10px 12px;min-width:0}
 .dl dt{color:var(--faint);font-size:11px;text-transform:uppercase;letter-spacing:.06em;font-weight:600}
 .dl dd{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -423,9 +440,9 @@ body.auth .wrap{max-width:none;padding:0}
 let S = null;                         // estado vindo de /api/state
 let STATUSES = [], PRIORITIES = [], CATEGORIES = [], SECTOR_TYPES = [], TEMPLATES = {}, ROLE_LABEL = {};
 const PERM_LABEL = {configure:'Gerenciar configurações', receive:'Receber e atender chamados', report:'Enviar relatórios', review:'Validar relatórios'};
-const ROUTES = {dashboard:'Dashboard', chamados:'Chamados', agenda:'Agenda', kanban:'Kanban', tarefas:'Tarefas', clientes:'Clientes', nfe:'NF-e', relatorios:'Relatórios', sla:'SLA', colaboradores:'Colaboradores', avisos:'Avisos', config:'Configurações', cadastro:'Cadastro'};
+const ROUTES = {dashboard:'Dashboard', chamados:'Chamados', agenda:'Agenda', kanban:'Kanban', tarefas:'Tarefas', clientes:'Clientes', nfe:'NF-e', relatorios:'Relatórios', sla:'SLA', colaboradores:'Colaboradores', avisos:'Avisos', config:'Configurações', cadastro:'Cadastro', rh:'RH', analise:'Análise'};
 // Menu lateral agrupado. As telas aparecem conforme o perfil de acesso.
-const NAV_SECTIONS = [['Operação', ['dashboard', 'chamados', 'agenda', 'kanban', 'tarefas']], ['Gestão', ['clientes', 'nfe', 'relatorios', 'sla']], ['Equipe', ['colaboradores', 'avisos']], ['Sistema', ['config']], ['Cadastro', ['cadastro']]];
+const NAV_SECTIONS = [['Operação', ['dashboard', 'chamados', 'agenda', 'kanban', 'tarefas']], ['Gestão', ['clientes', 'nfe', 'relatorios', 'analise', 'sla']], ['Equipe', ['colaboradores', 'avisos', 'rh']], ['Sistema', ['config']], ['Cadastro', ['cadastro']]];
 // Módulos ocultos temporariamente (não aparecem no menu, cards ou links; nada é apagado — é só reverter esta lista para reexibir).
 const HIDDEN_SCREENS = ['kanban', 'tarefas', 'nfe', 'sla'];
 const SLA_LABEL = {ok:'Em dia', warning:'Em risco', late:'Vencido'};
@@ -445,6 +462,10 @@ const IC = {
   sla: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2h5"/>',
   colaboradores: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17a3.5 3.5 0 0 1 7 0M15 9.5h3M15 13.5h3"/>',
   avisos: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
+  rh: '<path d="M12 2 4 5v6c0 5 3.4 8.7 8 11 4.6-2.3 8-6 8-11V5z"/><path d="M12 8v5M12 16h.01"/>',
+  analise: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 12l2-3 2 2 2-4"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/>',
+  ai: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/>',
   config: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -486,6 +507,7 @@ let cfgTab = 'geral';
 let chamModo = 'chamados';
 let selRep = null;
 let AG = {ym: null, mode: 'mes', tec: ''};
+let guideDraft = null; // rascunho de tutorial gerado pela IA, aguardando revisão antes de salvar
 let G = {show:false, type:'', status:'', fmt:'resumo'};
 let CAD = 'clientes';  // aba aberta em Cadastro: clientes | equipamentos | produtos | servicos
 let CADC = '';         // cliente selecionado na aba Equipamentos de Cadastro
@@ -789,16 +811,18 @@ function novoView() {
       ${bloco('Dados do cliente', 'Quem está pedindo o atendimento.', `<label>Cliente<select name="client" required data-change="clientPick"><option value="">Selecione</option>${S.clients.filter(c => c.active).map(c => `<option value="${h(c.id)}">${h(c.company)}</option>`).join('')}</select></label><div id="client-info" style="margin-top:12px"></div>`)}
       ${bloco('Assunto e descrição', 'Um título curto e os detalhes do que está acontecendo.', `<div class="stack">
         <label>Assunto<input name="title" required minlength="5" maxlength="160" placeholder="Qual é a solicitação?"></label>
-        <label>Descrição detalhada<textarea name="description" required maxlength="4000" placeholder="O que aconteceu, desde quando e o que já foi tentado."></textarea></label></div>`)}
+        <label>Descrição detalhada<div class="mic-field"><textarea name="description" required maxlength="4000" placeholder="O que aconteceu, desde quando e o que já foi tentado."></textarea><button type="button" class="mic-btn" data-act="micToggle" aria-label="Ditar por voz" title="Falar">${ic('mic')}</button></div></label></div>`)}
       ${bloco('Tipo de chamado', 'Tipo e setor definem a fila. Chamados de Produção mostram campos próprios.', `<div class="grid2">
-        <label>Tipo de chamado<select name="category" required><option value="">Selecione</option>${selectOpts(CATEGORIES)}</select></label>
+        <label>Tipo de chamado<select name="category" required data-change="guideTip"><option value="">Selecione</option>${selectOpts(CATEGORIES)}</select></label>
         <label>Setor<select name="sector" required data-change="sectorPick"><option value="">Selecione</option>${S.sectors.filter(s => s.active).map(s => `<option value="${h(s.id)}">${h(s.name)}</option>`).join('')}</select></label>
         <input type="hidden" name="priority" value="Normal">
         ${tela('chamados') ? `<label>Responsável<select name="agent">${selectOpts(agents(), '', 'Não atribuído')}</select></label>` : ''}</div>
+        <div id="guide-tip"></div>
         ${outros.length ? `<fieldset class="plain" style="margin-top:12px"><legend class="sr">Informações adicionais</legend><div class="grid2 optbox">${fieldsHtml(outros, 't_')}</div></fieldset>` : ''}
         <div id="sched-fields" class="grid2" style="margin-top:12px">
           <label>Data de abertura do chamado<input type="date" name="scheduledFrom"></label>
-          <label>Programação da data de execução<input type="date" name="scheduledTo"></label></div>
+          <label>Programação de execução · De<input type="date" name="scheduledTo"></label>
+          <label>Programação de execução · Até<input type="date" name="execTo"></label></div>
         ${camposProducao.length ? `<fieldset class="plain" id="prod-fields" style="display:none;margin-top:12px"><legend>Dados de produção</legend><div class="grid2 optbox">${fieldsHtml(camposProducao, 't_')}</div></fieldset>` : ''}`)}
       ${bloco('Anexos', anexos.length ? 'Imagem ou PDF, até 5 MB cada.' : '', anexos.length ? `<fieldset class="plain"><legend class="sr">Anexos</legend><div class="grid2 optbox">${fieldsHtml(anexos, 't_')}</div></fieldset>`
         : `<p class="muted" style="margin:0">Nenhum campo de anexo configurado.${can('configure') ? ' Crie um campo do tipo “Anexo” em Chamados → Customizar chamados.' : ''}</p>`)}
@@ -814,7 +838,7 @@ function fieldsHtml(fields, prefix = 'f_', optional = false) {
     const req = f.required ? 'required' : '';
     const label = `<span>${h(f.label)}${f.required ? ' <span style="color:var(--danger)" title="Obrigatório">★</span>' : ''}</span>`;
     let input;
-    if (f.kind === 'textarea') input = `<textarea name="${name}" ${req}></textarea>`;
+    if (f.kind === 'textarea') input = `<div class="mic-field"><textarea name="${name}" ${req}></textarea><button type="button" class="mic-btn" data-act="micToggle" aria-label="Ditar por voz" title="Falar">${ic('mic')}</button></div>`;
     else if (f.kind === 'number') input = `<input type="number" step="any" min="0" name="${name}" ${req}>`;
     else if (f.kind === 'date') input = `<input type="date" name="${name}" ${req}>`;
     else if (f.kind === 'select') input = selectFieldHtml(f, name, req);
@@ -912,6 +936,11 @@ function attachHtml(id) {
 function valueHtml(f, v) {
   if (!v) return '—';
   return f.kind === 'attachment' ? attachHtml(v) : h(v);
+}
+function exportValue(f, v) {
+  if (!v) return '—';
+  if (f.kind === 'attachment') { const a = S.attachments.find(x => x.id === v); return a ? a.name : 'Anexo'; }
+  return String(v);
 }
 function clientCardHtml(c) {
   if (!c) return '';
@@ -1034,13 +1063,16 @@ function detalheView(id) {
     ${t.archived ? '<div class="notice">Este chamado está arquivado. Restaure-o para continuar o atendimento.</div>' : ''}
     <div class="desk">
       <div class="col-stack">
-        <div class="card"><div class="card-head"><h2>Conversa e histórico</h2><span class="muted">${t.messages.length} registro(s)</span></div>
+        <div class="card"><div class="card-head"><h2>Conversa e histórico</h2><div class="actions" style="gap:8px"><span class="muted">${t.messages.length} registro(s)</span>${S.ai && S.ai.enabled ? `<button class="btn sm no-print" data-act="aiSummary" data-id="${t.id}">${ic('ai')} Resumir com IA</button>` : ''}</div></div>
           <div class="thread">${thread || '<div class="empty">Sem mensagens.</div>'}</div>
           ${editavel ? `<form class="composer no-print" data-form="reply" data-id="${t.id}">
             <textarea name="body" required maxlength="4000" placeholder="Escreva uma resposta ao cliente ou uma nota para a equipe" aria-label="Mensagem"></textarea>
             <div class="actions"><label class="inline"><input type="checkbox" name="internal"> Nota interna (só a equipe vê)</label><button class="btn primary" type="submit">${ic('send')} Enviar</button></div>
           </form>` : ''}
         </div>
+        ${epiExameTicketHtml(t)}
+        ${autopagTicketHtml(t)}
+        ${agendaTicketHtml(t)}
         <div class="card">
           <h2>Relatórios de encerramento</h2>
           ${reps.length ? reps.map(r => `<div class="msg"><strong>${h(r.templateName)}</strong> · ${h(r.serviceCode)} ${h(r.serviceName)}<div style="margin-top:4px">${reportBadge(r.status)} <small>por ${h(r.authorName)}</small></div></div>`).join('') : '<div class="muted">Nenhum relatório enviado.</div>'}
@@ -1051,10 +1083,14 @@ function detalheView(id) {
                 <label>Tipo de serviço<select name="svc" required><option value="">Selecione</option>${S.services.filter(s => s.active).map(s => `<option value="${h(s.id)}">${h(s.code)} · ${h(s.name)}</option>`).join('')}</select></label>
               </div>
               <div id="repFields" class="stack">${reportFieldsHtml('service')}</div>
+              ${t.autopag ? `<fieldset class="plain"><legend>Fechamento da Autopag</legend><div class="grid2">
+                <label>Reembolso de despesas (R$)<input type="number" step="any" min="0" name="apReimbursement" value="${t.autopag.reimbursement || 0}"></label>
+                <label class="inline" style="align-self:end"><input type="checkbox" name="apInvoiceSent" ${t.autopag.invoiceSent ? 'checked' : ''}> Nota fiscal enviada</label></div>
+                <label>Anexo da NF<span class="upload"><input type="file" accept="image/*,application/pdf" data-change="upload"><input type="hidden" name="apInvoiceAttachmentId" value="${h(t.autopag.invoiceAttachmentId || '')}"><span class="muted" data-status></span></span></label>
+              </fieldset>` : ''}
               <div class="actions"><button class="btn primary" type="submit">Enviar para validação</button></div>
             </form>` : (t.status === 'Resolvido' ? '<div class="muted" style="margin-top:8px">Chamado resolvido.</div>' : (t.status === 'Cancelado' ? '<div class="muted" style="margin-top:8px">Chamado cancelado.</div>' : (can('report') ? '' : '<div class="muted" style="margin-top:8px">Seu perfil não envia relatórios.</div>')))}
         </div>
-        ${agendaTicketHtml(t)}
       </div>
       <div class="col-stack">
         <div class="card"><h2>Detalhes</h2><div class="props">
@@ -1086,6 +1122,65 @@ const AG_STATUS_CLASS = {'Aberta': 'ev-open', 'Em andamento': 'ev-prog', 'Conclu
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
 function todayIso() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 function fmtDate(iso) { return iso.split('-').reverse().join('/'); }
+function money(v) { return Number(v || 0).toLocaleString('pt-BR', {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+function diasEntre(de, ate) {
+  if (!de || !ate) return 0;
+  const d = (new Date(ate + 'T00:00:00') - new Date(de + 'T00:00:00')) / 86400000;
+  return d > 0 ? Math.round(d) + 1 : (de === ate ? 1 : 0);
+}
+function epiExameTicketHtml(t) {
+  const s = t.safety;
+  const canEdit = can('receive') && !t.archived && t.status !== 'Resolvido' && t.status !== 'Cancelado';
+  return `<details class="card collapse">
+    <summary><h2>EPIs e exames</h2>${s && (s.epis || s.exams) ? '<span class="badge b-ok">Preenchido</span>' : '<span class="muted">Nada registrado</span>'}</summary>
+    <div class="collapse-body">
+      ${canEdit ? `<form class="stack" data-form="safety" data-id="${t.id}">
+        <label>EPIs entregues<textarea name="epis" maxlength="2000" placeholder="Ex.: capacete, luvas, botina, CA 00000">${h(s ? s.epis : '')}</textarea></label>
+        <label>Exames realizados<textarea name="exams" maxlength="2000" placeholder="Ex.: exame admissional feito em 10/01, aptidão confirmada">${h(s ? s.exams : '')}</textarea></label>
+        <p class="muted" style="margin:0">Ao salvar, o RH é avisado automaticamente.</p>
+        <div class="actions"><button class="btn primary" type="submit">Salvar e notificar RH</button></div>
+      </form>` : `<div class="props">
+        <div class="pr"><span>EPIs entregues</span><div>${s && s.epis ? h(s.epis) : '—'}</div></div>
+        <div class="pr"><span>Exames realizados</span><div>${s && s.exams ? h(s.exams) : '—'}</div></div>
+      </div>`}
+    </div>
+  </details>`;
+}
+function autopagTicketHtml(t) {
+  const a = t.autopag;
+  const total = a ? (Number(a.vehicleRental) + Number(a.fuel) + Number(a.food) + Number(a.lodging) + Number(a.dailyRate) * diasEntre(a.dateFrom, a.dateTo)) : 0;
+  if (a && a.closed) {
+    return `<div class="card"><h2>Despesas de viagem (Autopag)</h2><div class="props">
+      <div class="pr"><span>Período</span><div>${a.dateFrom ? fmtDate(a.dateFrom) : '—'} a ${a.dateTo ? fmtDate(a.dateTo) : '—'}</div></div>
+      <div class="pr"><span>KM rodado</span><div>${h(String(a.km))}</div></div>
+      <div class="pr"><span>Locação de veículo</span><div>R$ ${money(a.vehicleRental)}</div></div>
+      <div class="pr"><span>Combustível</span><div>R$ ${money(a.fuel)}</div></div>
+      <div class="pr"><span>Alimentação</span><div>R$ ${money(a.food)}</div></div>
+      <div class="pr"><span>Hospedagem</span><div>R$ ${money(a.lodging)}</div></div>
+      <div class="pr"><span>Valor por dia</span><div>R$ ${money(a.dailyRate)}</div></div>
+      <div class="pr"><span>Custo total</span><div><strong>R$ ${money(total)}</strong></div></div>
+      <div class="pr"><span>Reembolso</span><div>R$ ${money(a.reimbursement)}</div></div>
+      <div class="pr"><span>Nota fiscal</span><div>${a.invoiceSent ? 'Enviada' : 'Não enviada'}${a.invoiceAttachmentId ? ' · ' + attachHtml(a.invoiceAttachmentId) : ''}</div></div>
+    </div><p class="muted" style="margin:10px 0 0">Despesa encerrada junto com o relatório.</p></div>`;
+  }
+  const canEdit = can('receive') && !t.archived && t.status !== 'Resolvido' && t.status !== 'Cancelado';
+  return `<div class="card"><h2>Despesas de viagem (Autopag)</h2>
+    ${a ? `<p class="muted" style="margin:0 0 10px">Custo lançado até agora: <strong>R$ ${money(total)}</strong></p>` : ''}
+    ${canEdit ? `<form class="stack" data-form="autopag" data-id="${t.id}">
+      <div class="grid2">
+        <label>Data · De<input type="date" name="dateFrom" value="${h(a ? a.dateFrom : '')}"></label>
+        <label>Data · Até<input type="date" name="dateTo" value="${h(a ? a.dateTo : '')}"></label>
+        <label>KM rodado<input type="number" step="any" min="0" name="km" value="${a ? a.km : 0}"></label>
+        <label>Locação de veículo (R$)<input type="number" step="any" min="0" name="vehicleRental" value="${a ? a.vehicleRental : 0}"></label>
+        <label>Combustível (R$)<input type="number" step="any" min="0" name="fuel" value="${a ? a.fuel : 0}"></label>
+        <label>Alimentação (R$)<input type="number" step="any" min="0" name="food" value="${a ? a.food : 0}"></label>
+        <label>Hospedagem (R$)<input type="number" step="any" min="0" name="lodging" value="${a ? a.lodging : 0}"></label>
+        <label>Valor por dia (R$)<input type="number" step="any" min="0" name="dailyRate" value="${a ? a.dailyRate : 0}"></label>
+      </div>
+      <div class="actions"><button class="btn primary" type="submit">Salvar despesas</button></div>
+    </form>` : '<p class="muted">Nenhuma despesa lançada.</p>'}
+  </div>`;
+}
 function agendaFieldsHtml(p) {
   return `<div class="grid2">
     <label>Tipo de tarefa<select name="${p}type">${selectOpts(AGENDA_TYPES, AGENDA_TYPES[0])}</select></label>
@@ -1201,10 +1296,13 @@ function reviewPanel(r) {
   const issues = r.status === 'pending' ? clientIssues(r) : [];
   const ok = canReview(r);
   return `<div class="card" id="review">
-    <div class="actions" style="justify-content:space-between"><h2>Relatório do chamado #${r.ticketId}</h2><div class="actions">${can('configure') && r.status !== 'approved' ? `<button class="btn sm" data-act="excluirRelatorio" data-id="${h(r.id)}">${ic('trash')} Excluir relatório</button>` : ''}<button class="btn sm" data-act="closeReview">Fechar</button></div></div>
+    <div class="actions" style="justify-content:space-between"><h2>Relatório do chamado #${r.ticketId}</h2><div class="actions">
+      <button class="btn sm no-print" data-act="exportReportXlsx" data-id="${h(r.id)}">${ic('download')} Excel</button>
+      <button class="btn sm no-print" data-act="exportReportPdf" data-id="${h(r.id)}">${ic('download')} PDF</button>
+      ${can('configure') && r.status !== 'approved' ? `<button class="btn sm" data-act="excluirRelatorio" data-id="${h(r.id)}">${ic('trash')} Excluir relatório</button>` : ''}<button class="btn sm" data-act="closeReview">Fechar</button></div></div>
     <p class="muted">${h(r.authorName)} · ${h(r.templateName)}${r.serviceName ? ` · ${h(r.serviceCode)} ${h(r.serviceName)}` : ''} · tipo de chamado: ${h(r.ticketCategory)}</p>
     ${r.status === 'pending' ? (issues.length ? `<div class="issues"><strong>Pendências para gerar NF-e:</strong><ul>${issues.map(i => `<li>${h(i)}</li>`).join('')}</ul></div>` : '<div class="notice">Pronto para gerar NF-e demonstrativa.</div>') : ''}
-    <dl class="dl">${r.fields.map(f => `<div><dt>${h(f.label)}</dt><dd>${valueHtml(f, r.values[f.id])}</dd></div>`).join('')}</dl>
+    <dl class="dl report-lines">${r.fields.map(f => `<div><dt>${h(f.label)}</dt><dd>${valueHtml(f, r.values[f.id])}</dd></div>`).join('')}</dl>
     ${contextoHtml(r)}
     ${r.feedback ? `<div class="notice">${h(r.feedback)}</div>` : ''}
     ${r.status !== 'pending' ? '' : ok ? `<form class="stack" data-form="review" data-id="${r.id}">
@@ -1268,10 +1366,18 @@ function nfeView() {
       ${S.invoices.map(n => `<tr><td>${n.number}</td><td>#${n.ticketId}</td><td>${h(n.client)}</td><td>${h(n.serviceCode)} ${h(n.serviceName)}</td><td>${brl(n.base)}</td><td>${brl(n.iss)} <span class="muted">(${n.issRate}%)</span></td><td>${brl(n.net)}</td><td><span class="badge">${h(n.status)}</span></td><td>${n.omieNfseNumber ? `<span class="badge b-ok">${h(n.omieNfseStatus || 'Enviado')} · ${h(n.omieNfseNumber)}</span>` : '<span class="muted">—</span>'}</td>${can('configure') ? `<td>${!n.omieNfseNumber ? `<button class="btn sm" data-act="omieNfse" data-id="${h(n.id)}" ${omieOn ? '' : 'disabled title="Configure e ative o Omie em Configurações → Integrações"'}>Emitir pelo Omie</button>` : ''}</td>` : ''}</tr>`).join('')}
     </tbody></table></div>` : '<div class="empty">Nenhuma NF-e gerada. Valide um relatório para gerar uma.</div>'}</div>`;
 }
+/* Botão de WhatsApp direto com o cliente, reaproveitando a mesma extração de dígitos usada em whatsappHtml(t). */
+function clientWhatsappHtml(c) {
+  const digits = String(c.phone || '').replace(/\D/g, '');
+  if (!digits) return '<span class="muted" style="font-size:12.5px">sem telefone</span>';
+  const num = digits.length === 10 || digits.length === 11 ? '55' + digits : digits;
+  const msg = `Olá, ${c.name || ''}! Aqui é da equipe do ATENDA.`;
+  return `<a class="btn sm" target="_blank" rel="noopener" title="Enviar mensagem no WhatsApp" href="${h(`https://wa.me/${num}?text=${encodeURIComponent(msg)}`)}">${ic('check')} WhatsApp</a>`;
+}
 function clientesView() {
   return pageHead('Clientes', 'Cadastro e relacionamento com os clientes.', can('receive') ? `<button class="btn primary" data-act="toggleClientForm">${ic('plus')} Novo cliente</button>` : '') +
-    `<div class="card"><p class="muted" style="margin-top:0">Cada cliente tem um link próprio para abrir chamados. “Novo link” invalida o anterior.</p><div class="table-scroll"><table><thead><tr><th>Cliente</th><th>Empresa</th><th>Email</th><th>Telefone</th><th>CNPJ/CPF</th><th>Chamados</th><th>Status</th><th class="no-print"></th></tr></thead><tbody>
-    ${S.clients.map(c => `<tr><td>${h(c.name)}</td><td>${h(c.company)}</td><td>${h(c.email)}</td><td>${h(c.phone)}</td><td style="font-size:12.5px;white-space:nowrap">${h(c.doc || '—')}</td><td>${S.tickets.filter(t => t.client === c.company).length}</td><td><span class="badge ${c.active ? 'b-ok' : ''}">${c.active ? 'Ativo' : 'Arquivado'}</span></td><td class="no-print">${clientRowMenu(c)}</td></tr>`).join('')}
+    `<div class="card"><p class="muted" style="margin-top:0">Cada cliente tem um link próprio para abrir chamados. “Novo link” invalida o anterior.</p><div class="table-scroll"><table><thead><tr><th>Cliente</th><th>Empresa</th><th>Email</th><th>Telefone</th><th>CNPJ/CPF</th><th>Chamados</th><th>Status</th><th class="no-print">WhatsApp</th><th class="no-print"></th></tr></thead><tbody>
+    ${S.clients.map(c => `<tr><td>${h(c.name)}</td><td>${h(c.company)}</td><td>${h(c.email)}</td><td>${h(c.phone)}</td><td style="font-size:12.5px;white-space:nowrap">${h(c.doc || '—')}</td><td>${S.tickets.filter(t => t.client === c.company).length}</td><td><span class="badge ${c.active ? 'b-ok' : ''}">${c.active ? 'Ativo' : 'Arquivado'}</span></td><td class="no-print">${clientWhatsappHtml(c)}</td><td class="no-print">${clientRowMenu(c)}</td></tr>`).join('')}
     </tbody></table></div></div>`;
 }
 function clientRowMenu(c) {
@@ -1452,6 +1558,53 @@ function integracoesTabHtml(c) {
       <button class="btn" data-act="omieSyncServices" ${o.configured ? '' : 'disabled'}>Sincronizar serviços</button>
     </div>
     <p class="muted" style="margin-bottom:0">A emissão de NF-e pelo Omie (em vez da demonstrativa) fica disponível na tela de NF-e, por nota, depois que a integração estiver ativa e testada.</p>` : '<p class="muted">Só o gestor configura integrações.</p>'}
+    </div>
+    ${aiConfigHtml(c)}
+    ${emailConfigHtml(c)}
+    ${googleConfigHtml(c)}`;
+}
+function emailConfigHtml(c) {
+  const e = S.email || {configured: false, enabled: false, fromEmail: '', lastTest: ''};
+  return `<div class="card"><h2>E-mail ao cliente</h2>
+    <p class="muted" style="margin-top:0">Assim que um relatório de encerramento é validado, o ATENDA envia o relatório por e-mail ao cliente (se ele tiver e-mail cadastrado). Usa a Resend — crie uma conta grátis em resend.com e verifique um domínio remetente.</p>
+    <p>Status: <strong>${e.configured ? (e.enabled ? 'Ativo' : 'Configurado (desativado)') : 'Não configurado'}</strong>${e.lastTest ? ` · ${h(e.lastTest)}` : ''}</p>
+    ${c ? `<form class="grid2" data-form="emailConfig">
+      <label>E-mail remetente<input name="fromEmail" value="${h(e.fromEmail)}" placeholder="atendimento@seudominio.com.br" required></label>
+      <label>Chave de API (Resend)<input name="apiKey" type="password" placeholder="${e.configured ? 'Deixe em branco para manter a atual' : 're_...'}" ${e.configured ? '' : 'required'}></label>
+      <label class="inline" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="enabled" ${e.enabled ? 'checked' : ''} style="width:auto"> Envio ativo</label>
+      <button class="btn primary" type="submit">Salvar</button>
+    </form>
+    <div class="actions" style="margin-top:12px"><button class="btn" data-act="emailTest" ${e.configured ? '' : 'disabled'}>${ic('check')} Enviar e-mail de teste (para mim)</button></div>` : '<p class="muted">Só o gestor configura o envio de e-mail.</p>'}
+    </div>`;
+}
+function aiConfigHtml(c) {
+  const a = S.ai || {configured: false, enabled: false, lastTest: ''};
+  return `<div class="card"><h2>Assistente de IA</h2>
+    <p class="muted" style="margin-top:0">Resumo de chamados, análise de chamados recorrentes e rascunho de tutoriais de autoatendimento. Usa uma chave de API da Anthropic (Claude) — crie uma em console.anthropic.com.</p>
+    <p>Status: <strong>${a.configured ? (a.enabled ? 'Ativo' : 'Configurado (desativado)') : 'Não configurado'}</strong>${a.lastTest ? ` · ${h(a.lastTest)}` : ''}</p>
+    ${c ? `<form class="grid2" data-form="aiConfig">
+      <label style="grid-column:1/-1">Chave de API<input name="apiKey" type="password" placeholder="${a.configured ? 'Deixe em branco para manter a atual' : 'sk-ant-...'}" ${a.configured ? '' : 'required'}></label>
+      <label class="inline" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="enabled" ${a.enabled ? 'checked' : ''} style="width:auto"> Assistente ativo</label>
+      <button class="btn primary" type="submit">Salvar chave</button>
+    </form>
+    <div class="actions" style="margin-top:12px"><button class="btn" data-act="aiTest" ${a.configured ? '' : 'disabled'}>${ic('check')} Testar conexão</button></div>` : '<p class="muted">Só o gestor configura o assistente de IA.</p>'}
+    </div>`;
+}
+function googleConfigHtml(c) {
+  const g = S.google || {configured: false, enabled: false, clientId: '', calendarId: 'primary', lastSync: ''};
+  return `<div class="card"><h2>Google Agenda</h2>
+    <p class="muted" style="margin-top:0">Sincronização automática: ao agendar (ou mudar o status de) uma visita no ATENDA, o evento é criado/atualizado sozinho na sua Google Agenda — sem precisar clicar em nada. Crie um OAuth Client ID (tipo "Aplicativo da Web") no Google Cloud Console, com a API do Google Calendar ativada, e registre exatamente esta URI de redirecionamento: <code>${h(location.origin)}/api/google/callback</code>.</p>
+    <p>Status: <strong>${g.enabled ? 'Conectada' : (g.configured ? 'Configurada (não conectada)' : 'Não configurada')}</strong>${g.lastSync ? ` · ${h(g.lastSync)}` : ''}</p>
+    ${c ? `<form class="grid2" data-form="googleConfig">
+      <label>Client ID<input name="clientId" value="${h(g.clientId || '')}" placeholder="xxxxx.apps.googleusercontent.com" required></label>
+      <label>Client Secret<input name="clientSecret" type="password" placeholder="${g.configured ? 'Deixe em branco para manter o atual' : 'GOCSPX-...'}" ${g.configured ? '' : 'required'}></label>
+      <label>ID da agenda<input name="calendarId" value="${h(g.calendarId || 'primary')}" placeholder="primary"></label>
+      <button class="btn primary" type="submit">Salvar</button>
+    </form>
+    <div class="actions" style="margin-top:12px">
+      <button class="btn primary" data-act="googleConnect" ${g.configured ? '' : 'disabled'}>${ic('link')} Conectar com o Google</button>
+      ${g.enabled ? `<button class="btn" data-act="googleDisconnect">Desconectar</button>` : ''}
+    </div>` : '<p class="muted">Só o gestor configura a integração com o Google.</p>'}
     </div>`;
 }
 function usuariosTabHtml(c) {
@@ -1595,12 +1748,75 @@ function avisosView() {
     </div>`;
 }
 
+function rhSegurancaView() {
+  const rows = S.rhSafety || [];
+  return pageHead('RH \u00b7 EPIs e exames', 'S\u00f3 o que foi registrado de EPIs e exames em cada chamado \u2014 sem acesso ao restante do chamado.') + `
+    <div class="card">${rows.length ? `<div class="table-scroll"><table><thead><tr><th>Chamado</th><th>Cliente</th><th>EPIs entregues</th><th>Exames realizados</th><th>Atualizado</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>#${r.ticketId}</td><td>${h(r.client)}</td><td>${h(r.epis) || '\u2014'}</td><td>${h(r.exams) || '\u2014'}</td><td>${h(r.updated)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="muted">Nenhum registro de EPI ou exame ainda.</p>'}
+    </div>`;
+}
+function analiseView() {
+  const c = can('configure');
+  const all = [...S.tickets, ...S.archivedTickets];
+  const byCat = {};
+  all.forEach(t => { byCat[t.category] = (byCat[t.category] || 0) + 1; });
+  const catRows = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+  const byTitle = {};
+  all.forEach(t => { const k = t.title.trim().toLowerCase(); if (k) byTitle[k] = (byTitle[k] || 0) + 1; });
+  const titleRows = Object.entries(byTitle).filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  const guides = S.guides || [];
+  const aiOn = S.ai && S.ai.enabled;
+  const head = pageHead('An\u00e1lise de chamados', 'Chamados recorrentes e tutoriais de autoatendimento para o cliente tentar antes de abrir um chamado.',
+    aiOn ? `<div class="actions"><button class="btn primary" data-act="aiAnalyze">${ic('ai')} Gerar insights com IA</button></div>` : '');
+  return head + `
+    <div class="two">
+      <div class="card"><h2>Chamados por tipo</h2>
+        <div class="table-scroll"><table><thead><tr><th>Tipo de chamado</th><th>Quantidade</th></tr></thead><tbody>
+          ${catRows.map(([cat, n]) => `<tr><td>${h(cat)}</td><td class="num">${n}</td></tr>`).join('') || '<tr><td colspan="2" class="muted">Nenhum chamado registrado.</td></tr>'}
+        </tbody></table></div>
+      </div>
+      <div class="card"><h2>T\u00edtulos que mais se repetem</h2>
+        ${titleRows.length ? `<div class="table-scroll"><table><thead><tr><th>T\u00edtulo</th><th>Vezes</th></tr></thead><tbody>
+          ${titleRows.map(([tt, n]) => `<tr><td>${h(tt)}</td><td class="num">${n}</td></tr>`).join('')}
+        </tbody></table></div>` : '<p class="muted">Nenhum t\u00edtulo se repete ainda.</p>'}
+      </div>
+    </div>
+    ${!aiOn ? '<div class="notice">Configure e ative a chave de IA em Configura\u00e7\u00f5es \u2192 Integra\u00e7\u00f5es para gerar uma an\u00e1lise de recorr\u00eancia em texto e rascunhar tutoriais automaticamente.</div>' : ''}
+    <div class="card"><h2>Tutoriais de autoatendimento</h2>
+      <p class="muted" style="margin-top:0">Mostrados para quem abre um chamado, antes de enviar, quando o tipo de chamado bate com o tutorial \u2014 como um provedor de internet que pede para testar o modem antes de ligar pro suporte.</p>
+      ${guides.length ? guides.map(g => `<div class="cardk" style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap">
+        <div><strong>${h(g.title)}</strong>${g.category ? ` <span class="badge">${h(g.category)}</span>` : ' <span class="badge">Geral</span>'}
+          <ol style="margin:6px 0 0;padding-left:18px">${g.steps.map(s => `<li>${h(s)}</li>`).join('')}</ol></div>
+        ${c ? `<button class="btn sm ghost" data-act="deleteGuide" data-id="${h(g.id)}">${ic('trash')} Excluir</button>` : ''}
+      </div>`).join('') : '<p class="muted">Nenhum tutorial cadastrado ainda.</p>'}
+      ${novoGuideFormHtml(aiOn)}
+    </div>`;
+}
+function novoGuideFormHtml(aiOn) {
+  const d = guideDraft;
+  return `${aiOn ? `<h3>Rascunhar com IA</h3>
+    <form class="grid2" data-form="guideDraft">
+      <label>Tipo de chamado<select name="category"><option value="">Geral (qualquer tipo)</option>${selectOpts(CATEGORIES)}</select></label>
+      <label>Problema (em poucas palavras)<input name="topic" maxlength="200" required placeholder="Ex.: internet caiu"></label>
+      <button class="btn" type="submit" style="align-self:end">${ic('ai')} Rascunhar com IA</button>
+    </form>` : ''}
+    <h3>${d ? 'Revise e salve o tutorial' : 'Novo tutorial'}</h3>
+    <form class="stack" data-form="guide">
+      <div class="grid2">
+        <label>Tipo de chamado<select name="category"><option value="">Geral (qualquer tipo)</option>${selectOpts(CATEGORIES, d ? d.category : '')}</select></label>
+        <label>T\u00edtulo<input name="title" maxlength="200" required value="${h(d ? d.title : '')}"></label>
+      </div>
+      <label>Passos (um por linha)<textarea name="stepsText" maxlength="2000" placeholder="Reinicie o modem desligando da tomada por 30 segundos&#10;Verifique se os cabos est\u00e3o bem encaixados&#10;...">${h(d ? d.steps.join('\n') : '')}</textarea></label>
+      <div class="actions"><button class="btn primary" type="submit">Salvar tutorial</button></div>
+    </form>`;
+}
 const slugify = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const VIEWS = {
   dashboard: () => dashView(), chamados: () => chamadosView(), novo: () => novoView(), agenda: () => agendaView(), kanban: () => kanbanView(),
   relatorios: () => relatoriosView(), nfe: () => nfeView(), clientes: () => clientesView(), tarefas: () => tarefasView(),
   sla: () => slaView(), config: () => configView(), colaboradores: () => colaboradoresView(), avisos: () => avisosView(),
-  cadastro: () => cadastroView()
+  cadastro: () => cadastroView(), rh: () => rhSegurancaView(), analise: () => analiseView()
 };
 
 function renderLogin() {
@@ -1692,7 +1908,7 @@ function render() {
 const FORMS = {
   async newTicket(f) {
     const d = Object.fromEntries(new FormData(f));
-    const payload = {title: d.title, client: d.client, category: d.category, sector: d.sector, priority: d.priority, description: d.description, unitId: d.unitId || '', equipmentId: d.equipmentId || '', scheduledFrom: d.scheduledFrom || '', scheduledTo: d.scheduledTo || ''};
+    const payload = {title: d.title, client: d.client, category: d.category, sector: d.sector, priority: d.priority, description: d.description, unitId: d.unitId || '', equipmentId: d.equipmentId || '', scheduledFrom: d.scheduledFrom || '', scheduledTo: d.scheduledTo || '', execTo: d.execTo || ''};
     payload.custom = collectFields(f, S.ticketFields, 't_');
     if (f.elements.visit.checked) payload.visit = agendaPayload(f, 'a_');
     const r = await api('POST', '/api/tickets', payload);
@@ -1717,8 +1933,26 @@ const FORMS = {
       if (!label) throw new Error('Dê um nome para cada item extra.');
       return {label, kind: row.dataset.kind, value: row.querySelector('[name^="xv_"]').value};
     });
-    await api('POST', `/api/tickets/${f.dataset.id}/reports`, {template: tpl, service: f.elements.svc.value, values, extras});
+    const body = {template: tpl, service: f.elements.svc.value, values, extras};
+    if (f.elements.apReimbursement) {
+      body.autopag = {
+        reimbursement: f.elements.apReimbursement.value || 0,
+        invoiceSent: f.elements.apInvoiceSent.checked,
+        invoiceAttachmentId: f.elements.apInvoiceAttachmentId.value || ''
+      };
+    }
+    await api('POST', `/api/tickets/${f.dataset.id}/reports`, body);
     return 'Relatório enviado para validação.';
+  },
+  async autopag(f) {
+    const d = Object.fromEntries(new FormData(f));
+    await api('PATCH', `/api/tickets/${f.dataset.id}/autopag`, d);
+    return 'Despesas de viagem salvas.';
+  },
+  async safety(f) {
+    const d = Object.fromEntries(new FormData(f));
+    await api('PATCH', `/api/tickets/${f.dataset.id}/safety`, d);
+    return 'EPIs e exames salvos. O RH foi notificado.';
   },
   async review(f, submitter) {
     const approve = !!submitter && submitter.value === 'approve';
@@ -1804,6 +2038,33 @@ const FORMS = {
     await api('PUT', '/api/omie', {appKey: d.appKey, appSecret: d.appSecret, enabled: !!f.elements.enabled.checked});
     return 'Integração com o Omie salva.';
   },
+  async aiConfig(f) {
+    const d = Object.fromEntries(new FormData(f));
+    await api('PUT', '/api/ai', {apiKey: d.apiKey || '__manter__', enabled: !!f.elements.enabled.checked});
+    return 'Chave de IA salva.';
+  },
+  async emailConfig(f) {
+    const d = Object.fromEntries(new FormData(f));
+    await api('PUT', '/api/email', {apiKey: d.apiKey || '__manter__', fromEmail: d.fromEmail, enabled: !!f.elements.enabled.checked});
+    return 'Configuração de e-mail salva.';
+  },
+  async googleConfig(f) {
+    const d = Object.fromEntries(new FormData(f));
+    await api('PUT', '/api/google', {clientId: d.clientId, clientSecret: d.clientSecret || '__manter__', calendarId: d.calendarId || 'primary'});
+    return 'Configuração do Google salva. Agora clique em "Conectar com o Google".';
+  },
+  async guideDraft(f) {
+    const d = Object.fromEntries(new FormData(f));
+    guideDraft = await api('POST', '/api/guides/draft', {category: d.category, topic: d.topic});
+    return 'Rascunho gerado — revise e clique em "Salvar tutorial".';
+  },
+  async guide(f) {
+    const d = Object.fromEntries(new FormData(f));
+    const steps = String(d.stepsText || '').split('\n').map(s => s.trim()).filter(Boolean);
+    await api('POST', '/api/guides', {title: d.title, category: d.category, steps});
+    guideDraft = null;
+    return 'Tutorial salvo.';
+  },
   async editOptsForm(f) {
     const options = [...f.querySelectorAll('input[name=opt]')].map(i => i.value.trim()).filter(Boolean);
     const url = f.dataset.scope === 'ticket' ? `/api/ticket-fields/${f.dataset.id}` : `/api/report-fields/${f.dataset.template}/${f.dataset.id}`;
@@ -1854,6 +2115,13 @@ const CHANGES = {
     if (prod) prod.style.display = isProd ? 'block' : 'none';
     if (sched) sched.style.display = isProd ? 'none' : 'grid';
   },
+  guideTip(el) {
+    const box = $('#guide-tip'); if (!box) return;
+    const g = (S.guides || []).find(x => x.category === el.value);
+    box.innerHTML = g ? `<div class="notice" style="margin:12px 0 0"><strong>Dica rápida antes de abrir: ${h(g.title)}</strong>
+      <ol style="margin:6px 0 0;padding-left:18px">${g.steps.map(s => `<li>${h(s)}</li>`).join('')}</ol>
+      <p class="muted" style="margin:6px 0 0">Se o cliente já tentou isso e o problema continua, pode abrir o chamado normalmente.</p></div>` : '';
+  },
   setUserProfile(el) { return act(() => api('PATCH', `/api/users/${el.dataset.id}`, {profileId: el.value}).then(() => 'Perfil do usuário atualizado.')); },
   filter(el) { CF[el.dataset.k] = el.value; },
   agTec(el) { AG.tec = el.value; },
@@ -1885,6 +2153,24 @@ const CHANGES = {
   toggleService(el) { return act(() => api('PATCH', `/api/services/${el.dataset.id}`, {active: el.checked}).then(() => 'Serviço atualizado.')); }
 };
 const ACTS = {
+  // Ditado por voz (Web Speech API) para qualquer textarea com botão de microfone ao lado.
+  micToggle(el) {
+    const ta = el.closest('.mic-field').querySelector('textarea');
+    if (el._rec) { el._rec.stop(); return; }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { toast('Ditado por voz não é suportado neste navegador. Use o Chrome.', true); return; }
+    const rec = new SR();
+    rec.lang = 'pt-BR'; rec.continuous = true; rec.interimResults = false;
+    rec.onresult = e => {
+      let texto = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) texto += e.results[i][0].transcript;
+      if (texto.trim()) ta.value = (ta.value ? ta.value.replace(/\s+$/, '') + ' ' : '') + texto.trim();
+    };
+    rec.onerror = () => { el.classList.remove('rec'); el._rec = null; };
+    rec.onend = () => { el.classList.remove('rec'); el._rec = null; };
+    el._rec = rec; el.classList.add('rec');
+    rec.start();
+  },
   toggleNewUnit() { const box = $('#new-unit-box'); if (box) box.style.display = box.style.display === 'none' ? 'block' : 'none'; },
   toggleNewEquip() { const box = $('#new-equip-box'); if (box) box.style.display = box.style.display === 'none' ? 'block' : 'none'; },
   async addUnit(el) {
@@ -1925,6 +2211,61 @@ const ACTS = {
   cadNovoProduto() { openModal('Novo produto', cadProdutoFormHtml(), true); },
   cadNovoServico() { openModal('Novo serviço', cadServicoFormHtml(), true); },
   omieTest(el) { return act(() => api('POST', '/api/omie/test', {}).then(r => r.message), el); },
+  aiTest(el) { return act(() => api('POST', '/api/ai/test', {}).then(r => r.message), el); },
+  emailTest(el) { return act(() => api('POST', '/api/email/test', {}).then(r => r.message), el); },
+  async googleConnect(el) {
+    if (busy) return;
+    el.disabled = true;
+    try {
+      const r = await api('GET', '/api/google/auth-url');
+      location.href = r.url;
+    } catch (e) { toast(e.message, true); el.disabled = false; }
+  },
+  googleDisconnect(el) { return act(() => api('POST', '/api/google/disconnect', {}).then(() => 'Google Agenda desconectada.'), el); },
+  aiSummary(el) {
+    return act(() => api('POST', `/api/tickets/${el.dataset.id}/ai-summary`, {}).then(r => {
+      openModal('Resumo do chamado (IA)', `<p style="white-space:pre-wrap">${h(r.summary)}</p>`);
+    }), el);
+  },
+  aiAnalyze(el) {
+    return act(() => api('POST', '/api/ai/analyze-tickets', {}).then(r => {
+      openModal('Análise de chamados recorrentes (IA)', `<p style="white-space:pre-wrap">${h(r.text)}</p>`, true);
+    }), el);
+  },
+  exportReportXlsx(el) {
+    if (typeof XLSX === 'undefined') { toast('Ainda carregando a exportação, tente de novo em instantes.', true); return; }
+    const r = S.reports.find(x => x.id === el.dataset.id);
+    if (!r) return;
+    const rows = [['Campo', 'Valor'], ['Chamado', `#${r.ticketId}`], ['Tipo de relatório', r.templateName], ['Autor', r.authorName]];
+    r.fields.forEach(f => rows.push([f.label, exportValue(f, r.values[f.id])]));
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = [{wch: 28}, {wch: 60}];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Relatório');
+    XLSX.writeFile(wb, `relatorio-chamado-${r.ticketId}.xlsx`);
+  },
+  exportReportPdf(el) {
+    if (typeof window.jspdf === 'undefined') { toast('Ainda carregando a exportação, tente de novo em instantes.', true); return; }
+    const r = S.reports.find(x => x.id === el.dataset.id);
+    if (!r) return;
+    const {jsPDF} = window.jspdf;
+    const doc = new jsPDF();
+    let y = 18;
+    doc.setFontSize(14); doc.text(`Relatório do chamado #${r.ticketId}`, 14, y); y += 8;
+    doc.setFontSize(10); doc.text(`${r.templateName}${r.serviceName ? ` · ${r.serviceCode} ${r.serviceName}` : ''} · ${r.authorName}`, 14, y); y += 10;
+    doc.setFontSize(11);
+    r.fields.forEach(f => {
+      const lines = doc.splitTextToSize(`${f.label}: ${exportValue(f, r.values[f.id])}`, 180);
+      if (y + lines.length * 6 > 285) { doc.addPage(); y = 18; }
+      doc.text(lines, 14, y);
+      y += lines.length * 6 + 2;
+    });
+    doc.save(`relatorio-chamado-${r.ticketId}.pdf`);
+  },
+  async deleteGuide(el) {
+    if (!(await ask('Excluir tutorial', 'Este tutorial de autoatendimento será apagado. Essa ação não pode ser desfeita.', 'Excluir', true))) return;
+    return act(() => api('DELETE', `/api/guides/${el.dataset.id}`, {}).then(() => 'Tutorial excluído.'));
+  },
   omieSyncClients(el) { return act(() => api('POST', '/api/omie/sync-clients', {}).then(r => r.message), el); },
   omieSyncProducts(el) { return act(() => api('POST', '/api/omie/sync-products', {}).then(r => r.message), el); },
   omieSyncServices(el) { return act(() => api('POST', '/api/omie/sync-services', {}).then(r => r.message), el); },

@@ -33,6 +33,9 @@ INSERT OR IGNORE INTO fiscal_config (id, cnpj, legal_name, address, city, state,
   (1, '00.000.000/0001-00', 'ATENDA Demonstração Ltda', 'Av. Exemplo, 100', 'São Paulo', 'SP', '01000-000', '123456', 2);
 
 INSERT OR IGNORE INTO omie_config (id, app_key, app_secret, enabled, last_sync_text, last_test_text) VALUES (1, '', '', 0, '', '');
+INSERT OR IGNORE INTO ai_config (id, api_key, enabled, last_test_text) VALUES (1, '', 0, '');
+INSERT OR IGNORE INTO email_config (id, api_key, from_email, enabled, last_test_text) VALUES (1, '', '', 0, '');
+INSERT OR IGNORE INTO google_config (id, client_id, client_secret, refresh_token, calendar_id, oauth_state, enabled, last_sync_text) VALUES (1, '', '', '', 'primary', '', 0, '');
 
 INSERT OR IGNORE INTO tickets (id, title, client_company, category, priority, status, agent, team, sector_id, sla, due_text, created_text, updated_text) VALUES
   (1024, 'Problema no acesso ao sistema',        'Empresa Alpha',  'Acesso',       'Urgente', 'Em atendimento',     'Ana Martins',   'Suporte',        NULL, 'late',    'Vencido há 2h',     '08/10/2026, 09:20', 'Há 15 minutos'),
@@ -637,10 +640,10 @@ INSERT OR IGNORE INTO report_fields (template_id, id, label, kind, required, pos
 INSERT OR IGNORE INTO report_fields (template_id, id, label, kind, required, position, options_json) VALUES ('sist_pesagem_precisao_geral', 'responsavel_posto_de_pesagem', 'Responsável Posto de pesagem', 'text', 0, 96, '{"list": [], "free": false}');
 
 INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('tipo_atendimento', 'Qual tipo de atendimento?', 'select', 0, 1002, '{"list": ["Presencial", "Remoto", "Em bancada", "Telefone"], "free": true}');
-INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('contato_cliente', 'Contato de cliente', 'select', 0, 1004, '{"list": [], "free": true}');
-INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('tipo_solicitacao', 'Tipo de solicitação', 'select', 0, 1005, '{"list": ["Chamado técnico", "Entrada de equipamento", "Saída de equipamento", "Orçamento"], "free": true}');
+INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('tipo_solicitacao', 'Tipo de solicitação', 'select', 0, 1003, '{"list": ["Chamado técnico", "Entrada de equipamento", "Saída de equipamento", "Orçamento"], "free": true}');
+INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('cidade', 'Cidade', 'text', 0, 1004, '{"list": [], "free": false}');
+INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('contato_cliente', 'Contato de cliente', 'select', 0, 1005, '{"list": [], "free": true}');
 INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('entrada_equipamento', 'Entrada de equipamento', 'date', 0, 1006, '{"list": [], "free": false}');
-INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('cidade', 'Cidade', 'text', 0, 1007, '{"list": [], "free": false}');
 INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('quantidade_itens', 'Quantidade de itens', 'number', 0, 1008, '{"list": [], "free": false}');
 INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('descricao_itens', 'Descrição (itens/peças)', 'textarea', 0, 1009, '{"list": [], "free": false}');
 INSERT OR IGNORE INTO ticket_fields (id, label, kind, required, position, options_json) VALUES ('observacao_chamado', 'Observação', 'textarea', 0, 1010, '{"list": [], "free": false}');

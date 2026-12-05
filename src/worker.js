@@ -16,13 +16,14 @@ const ROLE_LABEL = {gestor: 'Gestor', atendente: 'Atendente', revisor: 'Revisor'
 const SCREENS = {
   dashboard: 'Dashboard', chamados: 'Chamados', novo: 'Novo chamado', agenda: 'Agenda', kanban: 'Kanban',
   tarefas: 'Tarefas', clientes: 'Clientes', nfe: 'NF-e', relatorios: 'Relatórios', sla: 'SLA',
-  colaboradores: 'Colaboradores', avisos: 'Avisos', config: 'Configurações', cadastro: 'Cadastro'
+  colaboradores: 'Colaboradores', avisos: 'Avisos', config: 'Configurações', cadastro: 'Cadastro',
+  rh: 'RH · EPIs e exames', analise: 'Análise de chamados'
 };
 const ALL_SCREENS = Object.keys(SCREENS);
 const PERM_KEYS = ['receive', 'report', 'review', 'configure'];
 const GESTOR_PROFILE = 'p_gestor'; // perfil fixo com acesso total (garante que sempre haja um administrador)
-// Sem perfil gravado (banco antes da v7): mesmo acesso de antes.
-const defaultScreens = role => role === 'gestor' ? ALL_SCREENS : ALL_SCREENS.filter(k => k !== 'colaboradores');
+// Sem perfil gravado (banco antes da v7): mesmo acesso de antes. A tela de RH é restrita, por isso fica de fora do padrão.
+const defaultScreens = role => ALL_SCREENS.filter(k => role === 'gestor' || (k !== 'colaboradores' && k !== 'rh'));
 const parseList = (txt, allowed) => {
   try { const a = JSON.parse(txt || '[]'); return Array.isArray(a) ? allowed.filter(k => a.includes(k)) : []; } catch { return []; }
 };
@@ -371,6 +372,10 @@ function screensFor(seg) {
   if (s === 'sla') return ['sla', 'config'];
   if (['users', 'profiles', 'sectors', 'services', 'fiscal', 'omie'].includes(s)) return ['config'];
   if (s === 'invoices') return ['nfe', 'config'];
+  if (s === 'ai') return seg[1] === 'analyze-tickets' ? ['analise'] : ['config'];
+  if (s === 'guides') return ['analise', 'config', 'novo', 'chamados'];
+  if (s === 'email') return ['config'];
+  if (s === 'google') return ['config'];
   return null;
 }
 
@@ -442,12 +447,59 @@ async function loadStateBase(env, user) {
       };
     }
   } catch { /* migração v12 ainda não aplicada */ }
+  // Assistente de IA: chave configurada pelo gestor (tabela criada na migração v20) e tutoriais de autoatendimento.
+  let ai = {configured: false, enabled: false, lastTest: ''};
+  let guides = [];
+  try {
+    const a = await db.prepare('SELECT * FROM ai_config WHERE id = 1').first();
+    if (a) ai = {configured: !!a.api_key, enabled: !!a.enabled, lastTest: a.last_test_text || ''};
+    guides = (await db.prepare('SELECT * FROM self_help_guides ORDER BY created_at DESC').all()).results.map(g => ({
+      id: g.id, category: g.category, title: g.title, steps: JSON.parse(g.steps_json || '[]'), createdAt: g.created_at
+    }));
+  } catch { /* migração v20 ainda não aplicada */ }
+  // E-mail ao cliente (tabela criada na migração v21): envia o relatório validado por e-mail.
+  let email = {configured: false, enabled: false, fromEmail: '', lastTest: ''};
+  try {
+    const e = await db.prepare('SELECT * FROM email_config WHERE id = 1').first();
+    if (e) email = {configured: !!(e.api_key && e.from_email), enabled: !!e.enabled, fromEmail: e.from_email || '', lastTest: e.last_test_text || ''};
+  } catch { /* migração v21 ainda não aplicada */ }
+  // Google Agenda automática (tabela criada na migração v22): sincronização por OAuth.
+  let google = {configured: false, enabled: false, clientId: '', calendarId: 'primary', lastSync: ''};
+  try {
+    const g = await db.prepare('SELECT * FROM google_config WHERE id = 1').first();
+    if (g) google = {configured: !!(g.client_id && g.client_secret), enabled: !!g.enabled, clientId: g.client_id || '', calendarId: g.calendar_id || 'primary', lastSync: g.last_sync_text || ''};
+  } catch { /* migração v22 ainda não aplicada */ }
   const byTicket = {};
   for (const m of msgs) (byTicket[m.ticket_id] ||= []).push({id: m.id, author: m.author, body: m.body, time: m.time_text, internal: !!m.internal, system: !!m.system});
   const sla = {};
   for (const s of slas) sla[s.priority] = {resp: s.resp_min, res: s.res_hours};
   const f = fiscal[0] || {};
   const invoicedTicketIds = new Set(invoices.map(n => n.ticket_id));
+  // Despesas de viagem (Autopag, tabela criada na migração v18; sem ela, fica vazia).
+  let autopagByTicket = {};
+  try {
+    for (const a of (await db.prepare('SELECT * FROM travel_expenses').all()).results) {
+      autopagByTicket[a.ticket_id] = {
+        dateFrom: a.date_from || '', dateTo: a.date_to || '', km: a.km || 0,
+        vehicleRental: a.vehicle_rental || 0, fuel: a.fuel || 0, food: a.food || 0, lodging: a.lodging || 0,
+        dailyRate: a.daily_rate || 0, reimbursement: a.reimbursement || 0, invoiceSent: !!a.invoice_sent,
+        invoiceAttachmentId: a.invoice_attachment_id || '', closed: !!a.closed, updated: a.updated_text || ''
+      };
+    }
+  } catch { /* migração v18 ainda não aplicada */ }
+  // EPIs e exames do chamado (tabela criada na migração v19; sem ela, fica vazia).
+  let safetyByTicket = {}, rhSafety = [];
+  try {
+    const rows = (await db.prepare(
+      `SELECT s.*, t.client_company, t.title FROM ticket_safety s JOIN tickets t ON t.id = s.ticket_id ORDER BY s.updated_text DESC`
+    ).all()).results;
+    for (const s of rows) {
+      safetyByTicket[s.ticket_id] = {epis: s.epis || '', exams: s.exams || '', updated: s.updated_text || ''};
+      if (user.screens.includes('rh')) {
+        rhSafety.push({ticketId: s.ticket_id, client: s.client_company, epis: s.epis || '', exams: s.exams || '', updated: s.updated_text || ''});
+      }
+    }
+  } catch { /* migração v19 ainda não aplicada */ }
   const mapTicket = t => {
     const messages = byTicket[t.id] || [];
     return {
@@ -456,7 +508,9 @@ async function loadStateBase(env, user) {
       sla: t.sla, due: t.due_text, created: t.created_text, description: messages[0] ? messages[0].body : '',
       updated: t.updated_text, archived: !!t.archived, custom: parseCustom(t.custom_json), messages,
       hasInvoice: invoicedTicketIds.has(t.id),
-      scheduledFrom: t.scheduled_from || '', scheduledTo: t.scheduled_to || ''
+      scheduledFrom: t.scheduled_from || '', scheduledTo: t.scheduled_to || '', execTo: t.exec_to || '',
+      autopag: autopagByTicket[t.id] || null,
+      safety: safetyByTicket[t.id] || null
     };
   };
   const mapTask = t => ({id: t.id, title: t.title, agent: t.agent, due: t.due, priority: t.priority, done: !!t.done, ticket: t.ticket_id});
@@ -478,6 +532,7 @@ async function loadStateBase(env, user) {
     }),
     profiles: profiles.map(p => ({...p, users: Object.values(userProfile).filter(x => x === p.id).length})),
     screenLabels: SCREENS,
+    rhSafety,
     tickets: tickets.map(mapTicket),
     archivedTickets: archivedTickets.map(mapTicket),
     clients: clients.map(c => ({id: c.id, name: c.name, company: c.company, email: c.email, phone: c.phone, doc: c.doc, address: c.address, initials: c.initials, active: !!c.active, linkToken: c.link_token || '',
@@ -506,7 +561,7 @@ async function loadStateBase(env, user) {
       issRate: n.iss_rate, base: n.base, iss: n.iss, net: n.net, items: JSON.parse(n.items_json),
       omieNfseNumber: n.omie_nfse_number || '', omieNfseStatus: n.omie_nfse_status || ''
     })),
-    omie
+    omie, ai, guides, email, google
   };
 }
 
@@ -705,6 +760,7 @@ async function addAgenda(env, user, ticketId, a) {
      VALUES (?, ?, ?, ?, ?, ?, ?, 'Aberta', ?, ?)`
   ).bind(id, ticketId, v.taskType, v.date, v.time, v.technician, address, user.name, new Date().toISOString()).run();
   await postMessage(env, ticketId, 'Sistema', `${v.taskType} agendada para ${v.date.split('-').reverse().join('/')} às ${v.time} com ${v.technician} (por ${user.name}).`, {system: true});
+  await syncGoogleCalendar(env, id);
   return id;
 }
 async function patchAgenda(env, user, id, b) {
@@ -714,6 +770,7 @@ async function patchAgenda(env, user, id, b) {
     if (!AGENDA_STATUS.includes(b.status)) fail(400, 'Status de agendamento inválido.');
     await env.DB.prepare('UPDATE agenda_items SET status = ? WHERE id = ?').bind(b.status, id).run();
     await postMessage(env, item.ticket_id, 'Sistema', `Agendamento de ${item.scheduled_date.split('-').reverse().join('/')} ${item.scheduled_time}: status "${b.status}" por ${user.name}.`, {system: true});
+    await syncGoogleCalendar(env, id);
   }
 }
 
@@ -742,13 +799,14 @@ async function createTicket(env, user, b) {
   if (b.visit) await validateAgenda(env, b.visit);
   const sla = await env.DB.prepare('SELECT res_hours FROM sla_policies WHERE priority = ?').bind(b.priority).first();
   const now = nowText();
-  // Data de atendimento (de/até) é de preenchimento livre: aceita datas retroativas, sem trava.
+  // Data de abertura e programação de execução (de/até) são de preenchimento livre: aceitam datas retroativas, sem trava.
   const scheduledFrom = b.scheduledFrom ? String(b.scheduledFrom).slice(0, 10) : '';
   const scheduledTo = b.scheduledTo ? String(b.scheduledTo).slice(0, 10) : '';
+  const execTo = b.execTo ? String(b.execTo).slice(0, 10) : '';
   const res = await env.DB.prepare(
-    `INSERT INTO tickets (title, client_company, category, priority, status, agent, team, sector_id, unit_id, equipment_id, sla, due_text, created_text, updated_text, custom_json, scheduled_from, scheduled_to)
-     VALUES (?, ?, ?, ?, 'Novo', 'Não atribuído', ?, ?, ?, ?, 'ok', ?, ?, 'Agora', ?, ?, ?)`
-  ).bind(subject, client.company, b.category, b.priority, sector.name, sector.id, unit ? unit.id : null, equipment ? equipment.id : null, `Vence em ${sla ? sla.res_hours : 24}h`, now, JSON.stringify(custom), scheduledFrom, scheduledTo).run();
+    `INSERT INTO tickets (title, client_company, category, priority, status, agent, team, sector_id, unit_id, equipment_id, sla, due_text, created_text, updated_text, custom_json, scheduled_from, scheduled_to, exec_to)
+     VALUES (?, ?, ?, ?, 'Novo', 'Não atribuído', ?, ?, ?, ?, 'ok', ?, ?, 'Agora', ?, ?, ?, ?)`
+  ).bind(subject, client.company, b.category, b.priority, sector.name, sector.id, unit ? unit.id : null, equipment ? equipment.id : null, `Vence em ${sla ? sla.res_hours : 24}h`, now, JSON.stringify(custom), scheduledFrom, scheduledTo, execTo).run();
   const id = res.meta.last_row_id;
   await env.DB.prepare(
     'INSERT INTO ticket_messages (id, ticket_id, author, body, time_text, internal, system, seq) VALUES (?, ?, ?, ?, ?, 0, 0, 1)'
@@ -783,7 +841,7 @@ async function patchTicket(env, user, id, b) {
     await postMessage(env, id, 'Sistema', `Responsável alterado para ${agent} por ${user.name}.`, {system: true});
   }
   // Edição dos dados de classificação do chamado (corrige erros de preenchimento).
-  if (b.title !== undefined || b.category !== undefined || b.sector !== undefined || b.priority !== undefined || b.description !== undefined || b.scheduledFrom !== undefined || b.scheduledTo !== undefined) {
+  if (b.title !== undefined || b.category !== undefined || b.sector !== undefined || b.priority !== undefined || b.description !== undefined || b.scheduledFrom !== undefined || b.scheduledTo !== undefined || b.execTo !== undefined) {
     need(user, 'configure');
     const sets = [], vals = [];
     if (b.title !== undefined) { sets.push('title = ?'); vals.push(reqStr(b.title, 'Assunto', 5, 160)); }
@@ -803,6 +861,7 @@ async function patchTicket(env, user, id, b) {
     // Datas de atendimento: livres, sem trava de retroatividade.
     if (b.scheduledFrom !== undefined) { sets.push('scheduled_from = ?'); vals.push(b.scheduledFrom ? String(b.scheduledFrom).slice(0, 10) : ''); }
     if (b.scheduledTo !== undefined) { sets.push('scheduled_to = ?'); vals.push(b.scheduledTo ? String(b.scheduledTo).slice(0, 10) : ''); }
+    if (b.execTo !== undefined) { sets.push('exec_to = ?'); vals.push(b.execTo ? String(b.execTo).slice(0, 10) : ''); }
     if (sets.length) {
       vals.push(id);
       await env.DB.prepare(`UPDATE tickets SET ${sets.join(', ')}, updated_text = 'Agora' WHERE id = ?`).bind(...vals).run();
@@ -813,6 +872,50 @@ async function patchTicket(env, user, id, b) {
       if (first) await env.DB.prepare('UPDATE ticket_messages SET body = ? WHERE id = ?').bind(description, first.id).run();
     }
     await postMessage(env, id, 'Sistema', `Chamado editado por ${user.name}.`, {system: true});
+  }
+}
+/* Despesas de viagem (Autopag): uma linha por chamado; grava livremente, sem travar nada do chamado. */
+function num(v) { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : 0; }
+async function saveAutopag(env, user, ticketId, b) {
+  need(user, 'receive');
+  const t = await getTicket(env, ticketId);
+  const row = {
+    dateFrom: b.dateFrom ? String(b.dateFrom).slice(0, 10) : '',
+    dateTo: b.dateTo ? String(b.dateTo).slice(0, 10) : '',
+    km: num(b.km), vehicleRental: num(b.vehicleRental), fuel: num(b.fuel), food: num(b.food),
+    lodging: num(b.lodging), dailyRate: num(b.dailyRate)
+  };
+  await env.DB.prepare(
+    `INSERT INTO travel_expenses (ticket_id, date_from, date_to, km, vehicle_rental, fuel, food, lodging, daily_rate, updated_text)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(ticket_id) DO UPDATE SET date_from=excluded.date_from, date_to=excluded.date_to, km=excluded.km,
+       vehicle_rental=excluded.vehicle_rental, fuel=excluded.fuel, food=excluded.food, lodging=excluded.lodging,
+       daily_rate=excluded.daily_rate, updated_text=excluded.updated_text WHERE closed = 0`
+  ).bind(t.id, row.dateFrom, row.dateTo, row.km, row.vehicleRental, row.fuel, row.food, row.lodging, row.dailyRate, nowText()).run();
+}
+// EPIs e exames do chamado: registro rápido no próprio chamado, com aviso para quem tem a tela de RH.
+async function saveTicketSafety(env, user, ticketId, b) {
+  need(user, 'receive');
+  const t = await getTicket(env, ticketId);
+  const epis = optStr(b.epis, 2000, 'EPIs entregues');
+  const exams = optStr(b.exams, 2000, 'Exames realizados');
+  await env.DB.prepare(
+    `INSERT INTO ticket_safety (ticket_id, epis, exams, updated_text) VALUES (?, ?, ?, ?)
+     ON CONFLICT(ticket_id) DO UPDATE SET epis=excluded.epis, exams=excluded.exams, updated_text=excluded.updated_text`
+  ).bind(t.id, epis, exams, nowText()).run();
+  let rhUsers = [];
+  try {
+    rhUsers = (await env.DB.prepare(
+      `SELECT u.id FROM users u LEFT JOIN profiles p ON p.id = u.profile_id
+       WHERE u.active = 1 AND (
+         (p.id IS NOT NULL AND p.screens LIKE '%"rh"%') OR
+         (p.id IS NULL AND u.role = 'gestor')
+       )`
+    ).all()).results;
+  } catch { /* migração v7 ainda não aplicada: sem perfis, ninguém tem a tela de RH ainda */ }
+  if (rhUsers.length) {
+    await notifyUsers(env, rhUsers.map(r => r.id), `EPIs e exames · Chamado #${t.id}`,
+      `${t.client_company} · atualizado em ${nowText()}`, '#/rh-seguranca', `safety:${t.id}:${Date.now()}`);
   }
 }
 async function deleteTicket(env, id) {
@@ -875,6 +978,24 @@ async function submitReport(env, user, ticketId, b) {
     throw e;
   }
   await postMessage(env, ticketId, 'Sistema', `${tpl.name} enviado por ${user.name}. Aguardando validação.`, {system: true});
+  // Encerramento do relatório fecha também a Autopag do chamado (custo final, reembolso e NF), se houver despesa lançada.
+  if (b.autopag && typeof b.autopag === 'object') {
+    let invoiceAttachmentId = null;
+    if (b.autopag.invoiceAttachmentId) {
+      if (!await env.DB.prepare('SELECT id FROM attachments WHERE id = ?').bind(String(b.autopag.invoiceAttachmentId)).first()) fail(400, 'Anexo da NF não encontrado.');
+      invoiceAttachmentId = String(b.autopag.invoiceAttachmentId);
+    }
+    try {
+      const has = await env.DB.prepare('SELECT ticket_id FROM travel_expenses WHERE ticket_id = ?').bind(ticketId).first();
+      if (has) {
+        const reimbursement = num(b.autopag.reimbursement);
+        const invoiceSent = b.autopag.invoiceSent ? 1 : 0;
+        await env.DB.prepare(
+          'UPDATE travel_expenses SET reimbursement = ?, invoice_sent = ?, invoice_attachment_id = ?, closed = 1, updated_text = ? WHERE ticket_id = ?'
+        ).bind(reimbursement, invoiceSent, invoiceAttachmentId, nowText(), ticketId).run();
+      }
+    } catch { /* migração v18 ainda não aplicada */ }
+  }
 }
 
 async function invoiceIssues(env, r) {
@@ -930,6 +1051,14 @@ async function reviewReport(env, user, reportId, b) {
       'INSERT INTO ticket_messages (id, ticket_id, author, body, time_text, internal, system, seq) VALUES (?, ?, ?, ?, ?, 0, 1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM ticket_messages WHERE ticket_id = ?))'
     ).bind(uid(), r.ticket_id, 'Sistema', `${r.template_name} validado por ${user.name}. NF-e demonstrativa gerada.`, nowText(), r.ticket_id)
   ]);
+  // Relatório validado: envia por e-mail ao cliente, se o e-mail estiver configurado/ativo e o cliente tiver e-mail cadastrado.
+  try {
+    const clientCompany = ticket ? ticket.client_company : '';
+    const clientRow = await env.DB.prepare('SELECT email FROM clients WHERE company = ?').bind(clientCompany).first();
+    if (clientRow && clientRow.email) {
+      await sendReportEmail(env, clientRow.email, {ticketId: r.ticket_id, templateName: r.template_name, items});
+    }
+  } catch { /* e-mail não configurado, não ativo ou envio falhou: não impede a validação do relatório */ }
 }
 
 /* ==================== Cadastros e configurações ==================== */
@@ -1245,6 +1374,266 @@ async function emitOmieNfse(env, invoiceId) {
   return `NF-e enviada ao Omie (protocolo ${numero}).`;
 }
 
+/* ==================== Assistente de IA ====================
+   Resumo de chamados, análise de chamados recorrentes e rascunho de tutoriais de autoatendimento.
+   Usa a API de mensagens da Anthropic; a chave fica guardada em ai_config (configurada pelo gestor
+   em Configurações, do mesmo jeito que a integração Omie), nunca em código. */
+async function getAiConfig(env) {
+  const c = await env.DB.prepare('SELECT * FROM ai_config WHERE id = 1').first();
+  if (!c || !c.enabled || !c.api_key) fail(400, 'Configure e ative a chave de IA em Configurações antes de usar o assistente.');
+  return c;
+}
+async function callAI(env, system, userText, maxTokens = 1024) {
+  const cfg = await getAiConfig(env);
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {'content-type': 'application/json', 'x-api-key': cfg.api_key, 'anthropic-version': '2023-06-01'},
+    body: JSON.stringify({model: 'claude-sonnet-4-5', max_tokens: maxTokens, system, messages: [{role: 'user', content: userText}]})
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || out.type === 'error') fail(502, `A IA recusou a chamada: ${(out.error && out.error.message) || res.status}`);
+  const text = (out.content || []).map(b => b.text || '').join('').trim();
+  if (!text) fail(502, 'A IA não retornou texto.');
+  return text;
+}
+async function saveAiConfig(env, b) {
+  const enabled = b.enabled ? 1 : 0;
+  // "__manter__" (campo deixado em branco no formulário) preserva a chave já salva.
+  if (String(b.apiKey || '') === '__manter__') {
+    const cur = await env.DB.prepare('SELECT api_key FROM ai_config WHERE id = 1').first();
+    if (!cur || !cur.api_key) fail(400, 'Informe a chave de API.');
+    await env.DB.prepare('UPDATE ai_config SET enabled = ? WHERE id = 1').bind(enabled).run();
+    return;
+  }
+  const apiKey = reqStr(b.apiKey, 'Chave de API', 8, 200);
+  await env.DB.prepare('UPDATE ai_config SET api_key = ?, enabled = ? WHERE id = 1').bind(apiKey, enabled).run();
+}
+async function testAiConnection(env) {
+  await callAI(env, 'Responda só com a palavra ok.', 'teste de conexão', 10);
+  const now = nowText();
+  await env.DB.prepare('UPDATE ai_config SET last_test_text = ? WHERE id = 1').bind(`Conexão OK em ${now}`).run();
+  return `Conexão com a IA confirmada em ${now}.`;
+}
+async function summarizeTicket(env, ticketId) {
+  const t = await getTicket(env, ticketId);
+  const msgs = (await env.DB.prepare('SELECT author, body, system FROM ticket_messages WHERE ticket_id = ? ORDER BY seq').bind(ticketId).all()).results;
+  const thread = msgs.filter(m => !m.system).map(m => `${m.author}: ${m.body}`).join('\n');
+  if (!thread.trim()) fail(400, 'Este chamado ainda não tem mensagens para resumir.');
+  return await callAI(env,
+    'Você resume chamados de suporte técnico em português do Brasil. Seja objetivo: de 3 a 5 frases, direto ao ponto, sem repetir o óbvio e sem inventar informação que não está na conversa.',
+    `Título: ${t.title}\nCliente: ${t.client_company}\nCategoria: ${t.category}\n\nConversa:\n${thread}\n\nResuma este atendimento.`);
+}
+async function analyzeRecurringTickets(env) {
+  const rows = (await env.DB.prepare('SELECT title, category, created_text FROM tickets ORDER BY created_text DESC LIMIT 300').all()).results;
+  if (rows.length < 3) fail(400, 'Poucos chamados registrados ainda para uma análise útil.');
+  const lista = rows.map(r => `- [${r.category}] ${r.title}`).join('\n');
+  return await callAI(env,
+    'Você analisa listas de chamados de suporte técnico em português do Brasil e identifica problemas recorrentes. ' +
+    'Responda em tópicos curtos: liste de 3 a 6 problemas que mais se repetem, com uma estimativa de frequência e uma ' +
+    'sugestão prática para reduzir a recorrência de cada um. Não invente números exatos que não dá para calcular pela lista.',
+    `Lista de chamados (mais recentes primeiro):\n${lista}`, 1400);
+}
+async function draftSelfHelpGuide(env, b) {
+  const category = optStr(b.category, 100, 'Categoria');
+  const topic = reqStr(b.topic, 'Assunto', 3, 200);
+  const text = await callAI(env,
+    'Você escreve tutoriais curtos de autoatendimento para clientes de suporte técnico, em português do Brasil, em passos ' +
+    'simples e numerados, sem jargão técnico, do jeito que um provedor de internet orienta o cliente a testar antes de ligar ' +
+    'pro suporte. Responda SOMENTE com um JSON no formato {"title": "...", "steps": ["passo 1", "passo 2", ...]}, sem nenhum texto antes ou depois.',
+    `Categoria do chamado: ${category || 'Geral'}\nProblema: ${topic}\nEscreva um tutorial de até 6 passos para o cliente tentar resolver sozinho antes de precisar de um técnico.`, 700);
+  let parsed;
+  try { parsed = JSON.parse(text.replace(/^```json\s*|```\s*$/g, '').trim()); } catch { fail(502, 'A IA retornou um formato inesperado. Tente novamente.'); }
+  if (!parsed.title || !Array.isArray(parsed.steps) || !parsed.steps.length) fail(502, 'A IA retornou um tutorial incompleto. Tente novamente.');
+  return {title: String(parsed.title).slice(0, 200), category, steps: parsed.steps.map(s => String(s).slice(0, 300)).slice(0, 10)};
+}
+async function createGuide(env, b) {
+  const title = reqStr(b.title, 'Título', 3, 200);
+  const category = optStr(b.category, 100, 'Categoria');
+  const steps = (Array.isArray(b.steps) ? b.steps : []).map(s => String(s || '').trim()).filter(Boolean);
+  if (!steps.length) fail(400, 'Adicione ao menos um passo.');
+  await env.DB.prepare('INSERT INTO self_help_guides (id, category, title, steps_json, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(uid(), category, title, JSON.stringify(steps.slice(0, 10)), nowText()).run();
+}
+async function deleteGuide(env, id) {
+  const res = await env.DB.prepare('DELETE FROM self_help_guides WHERE id = ?').bind(id).run();
+  if (!res.meta.changes) fail(404, 'Tutorial não encontrado.');
+}
+
+/* ==================== E-mail ao cliente ====================
+   Envia o relatório de encerramento validado por e-mail, usando a API da Resend
+   (https://resend.com). A chave fica guardada em email_config, configurada pelo gestor
+   em Configurações, do mesmo jeito que a integração Omie e o assistente de IA. */
+async function getEmailConfig(env) {
+  const c = await env.DB.prepare('SELECT * FROM email_config WHERE id = 1').first();
+  if (!c || !c.enabled || !c.api_key || !c.from_email) fail(400, 'Configure e ative o envio de e-mail em Configurações antes de usar.');
+  return c;
+}
+async function sendRawEmail(env, to, subject, html) {
+  const cfg = await getEmailConfig(env);
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {'content-type': 'application/json', authorization: `Bearer ${cfg.api_key}`},
+    body: JSON.stringify({from: cfg.from_email, to: [to], subject, html})
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) fail(502, `O envio de e-mail falhou: ${(out && out.message) || res.status}`);
+  return out;
+}
+async function saveEmailConfig(env, b) {
+  const enabled = b.enabled ? 1 : 0;
+  const fromEmail = reqStr(b.fromEmail, 'E-mail remetente', 5, 255);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEmail)) fail(400, 'E-mail remetente inválido.');
+  if (String(b.apiKey || '') === '__manter__') {
+    const cur = await env.DB.prepare('SELECT api_key FROM email_config WHERE id = 1').first();
+    if (!cur || !cur.api_key) fail(400, 'Informe a chave de API.');
+    await env.DB.prepare('UPDATE email_config SET from_email = ?, enabled = ? WHERE id = 1').bind(fromEmail, enabled).run();
+    return;
+  }
+  const apiKey = reqStr(b.apiKey, 'Chave de API', 8, 200);
+  await env.DB.prepare('UPDATE email_config SET api_key = ?, from_email = ?, enabled = ? WHERE id = 1').bind(apiKey, fromEmail, enabled).run();
+}
+async function testEmailConnection(env, toAddress) {
+  if (!toAddress || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toAddress)) fail(400, 'Seu usuário precisa de um e-mail válido para receber o teste.');
+  await sendRawEmail(env, toAddress, 'Teste do ATENDA', '<p>Se você recebeu este e-mail, o envio está funcionando.</p>');
+  const now = nowText();
+  await env.DB.prepare('UPDATE email_config SET last_test_text = ? WHERE id = 1').bind(`Teste enviado em ${now}`).run();
+  return `E-mail de teste enviado para ${toAddress}.`;
+}
+// Linha por linha, igual à tela de validação — sem colunas lado a lado.
+async function sendReportEmail(env, to, r) {
+  const linhas = r.items.map(i => `<tr><td style="padding:4px 12px 4px 0;color:#667;white-space:nowrap">${escHtml(i.label)}</td><td style="padding:4px 0">${escHtml(String(i.value))}</td></tr>`).join('');
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111">
+    <h2 style="margin:0 0 4px">Relatório do chamado #${r.ticketId}</h2>
+    <p style="margin:0 0 16px;color:#667">${escHtml(r.templateName)} · validado</p>
+    <table style="border-collapse:collapse">${linhas}</table>
+  </div>`;
+  await sendRawEmail(env, to, `Relatório de atendimento · Chamado #${r.ticketId}`, html);
+}
+function escHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/* ==================== Google Agenda (sincronização automática) ====================
+   OAuth2 com a API do Google Calendar. O gestor cria um "OAuth client ID" no Google Cloud Console
+   e cola o Client ID/Secret em Configurações; a partir daí, "Conectar com o Google" abre a tela de
+   permissão do Google e guarda um refresh_token (renovado sozinho, sem precisar reconectar depois).
+   Ao agendar uma visita, o evento é criado automaticamente na agenda conectada; mudanças de status
+   atualizam o mesmo evento. Se o Google recusar ou não estiver conectado, o agendamento no ATENDA
+   continua funcionando normalmente — a sincronização nunca bloqueia o uso do sistema. */
+function googleRedirectUri(url) { return `${url.origin}/api/google/callback`; }
+async function googleAuthUrl(env, url) {
+  const cfg = await env.DB.prepare('SELECT client_id FROM google_config WHERE id = 1').first();
+  if (!cfg || !cfg.client_id) fail(400, 'Salve o Client ID e o Client Secret antes de conectar.');
+  const state = uid();
+  await env.DB.prepare('UPDATE google_config SET oauth_state = ? WHERE id = 1').bind(state).run();
+  const params = new URLSearchParams({
+    client_id: cfg.client_id, redirect_uri: googleRedirectUri(url), response_type: 'code',
+    scope: 'https://www.googleapis.com/auth/calendar.events', access_type: 'offline', prompt: 'consent', state
+  });
+  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+async function googleOauthCallback(env, url, code, state) {
+  const cfg = await env.DB.prepare('SELECT * FROM google_config WHERE id = 1').first();
+  if (!cfg || !cfg.client_id || !cfg.client_secret) fail(400, 'Configuração do Google incompleta.');
+  if (!state || state !== cfg.oauth_state) fail(400, 'Autorização expirada. Tente conectar novamente.');
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: {'content-type': 'application/x-www-form-urlencoded'},
+    body: new URLSearchParams({
+      code, client_id: cfg.client_id, client_secret: cfg.client_secret,
+      redirect_uri: googleRedirectUri(url), grant_type: 'authorization_code'
+    })
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || !out.refresh_token) fail(502, `Google recusou a autorização: ${out.error_description || out.error || res.status}`);
+  await env.DB.prepare("UPDATE google_config SET refresh_token = ?, enabled = 1, oauth_state = '', last_sync_text = ? WHERE id = 1")
+    .bind(out.refresh_token, `Conectado em ${nowText()}`).run();
+}
+async function saveGoogleConfig(env, b) {
+  const clientId = reqStr(b.clientId, 'Client ID', 8, 300);
+  const calendarId = optStr(b.calendarId, 255, 'ID da agenda') || 'primary';
+  if (String(b.clientSecret || '') === '__manter__') {
+    const cur = await env.DB.prepare('SELECT client_secret FROM google_config WHERE id = 1').first();
+    if (!cur || !cur.client_secret) fail(400, 'Informe o Client Secret.');
+    await env.DB.prepare('UPDATE google_config SET client_id = ?, calendar_id = ? WHERE id = 1').bind(clientId, calendarId).run();
+    return;
+  }
+  const clientSecret = reqStr(b.clientSecret, 'Client Secret', 8, 300);
+  // Trocar o Client ID/Secret invalida a conexão anterior: é preciso conectar de novo.
+  await env.DB.prepare("UPDATE google_config SET client_id = ?, client_secret = ?, calendar_id = ?, refresh_token = '', enabled = 0 WHERE id = 1")
+    .bind(clientId, clientSecret, calendarId).run();
+}
+function googleResultHtml(ok, message) {
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Google Agenda</title>
+  <style>body{font-family:Arial,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#f4f5f7;margin:0}
+  .box{background:#fff;padding:32px 40px;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.08);text-align:center;max-width:380px}
+  h1{font-size:18px;margin:0 0 8px;color:${ok ? '#166534' : '#991b1b'}}p{color:#555;margin:0;font-size:14px}</style></head>
+  <body><div class="box"><h1>${ok ? 'Conectado com sucesso!' : 'Não foi possível conectar'}</h1><p>${escHtml(message)}</p>
+  <p style="margin-top:16px"><a href="/">Voltar para o ATENDA</a></p></div></body></html>`;
+  return new Response(html, {status: 200, headers: {'content-type': 'text/html; charset=utf-8'}});
+}
+async function googleOauthCallbackRoute(env, url) {
+  const code = url.searchParams.get('code');
+  const state = url.searchParams.get('state');
+  const errorParam = url.searchParams.get('error');
+  if (errorParam) return googleResultHtml(false, `O Google recusou a autorização (${errorParam}).`);
+  try {
+    await googleOauthCallback(env, url, code, state);
+    return googleResultHtml(true, 'Sua agenda do Google já está conectada ao ATENDA. Você pode fechar esta janela.');
+  } catch (e) {
+    return googleResultHtml(false, (e && e.message) || 'Erro inesperado ao conectar com o Google.');
+  }
+}
+async function disconnectGoogle(env) {
+  await env.DB.prepare("UPDATE google_config SET refresh_token = '', enabled = 0, last_sync_text = ? WHERE id = 1").bind(`Desconectado em ${nowText()}`).run();
+}
+async function googleAccessToken(env) {
+  const cfg = await env.DB.prepare('SELECT * FROM google_config WHERE id = 1').first();
+  if (!cfg || !cfg.enabled || !cfg.refresh_token) return null;
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: {'content-type': 'application/x-www-form-urlencoded'},
+    body: new URLSearchParams({
+      refresh_token: cfg.refresh_token, client_id: cfg.client_id, client_secret: cfg.client_secret, grant_type: 'refresh_token'
+    })
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok || !out.access_token) return null;
+  return {accessToken: out.access_token, calendarId: cfg.calendar_id || 'primary'};
+}
+// Cria ou atualiza o evento do agendamento no Google Agenda. Nunca lança erro: uma falha aqui não
+// pode impedir o agendamento de visita no ATENDA, então qualquer problema é apenas ignorado.
+async function syncGoogleCalendar(env, agendaId) {
+  try {
+    const auth = await googleAccessToken(env);
+    if (!auth) return;
+    const a = await env.DB.prepare('SELECT * FROM agenda_items WHERE id = ?').bind(agendaId).first();
+    if (!a) return;
+    const t = await env.DB.prepare('SELECT title, client_company FROM tickets WHERE id = ?').bind(a.ticket_id).first();
+    const [y, mo, d] = a.scheduled_date.split('-').map(Number);
+    const [hh, mi] = a.scheduled_time.split(':').map(Number);
+    const startIso = new Date(Date.UTC(y, mo - 1, d, hh, mi)).toISOString();
+    const endIso = new Date(Date.UTC(y, mo - 1, d, hh + 1, mi)).toISOString();
+    const event = {
+      summary: `${a.task_type} · Chamado #${a.ticket_id}${a.status === 'Cancelada' ? ' [CANCELADA]' : ''}`,
+      description: `${t ? t.title : ''} — ${t ? t.client_company : ''} · Técnico: ${a.technician} · Status: ${a.status}`,
+      location: a.address || '',
+      start: {dateTime: startIso, timeZone: 'America/Sao_Paulo'},
+      end: {dateTime: endIso, timeZone: 'America/Sao_Paulo'}
+    };
+    const base = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(auth.calendarId)}/events`;
+    const res = await fetch(a.google_event_id ? `${base}/${a.google_event_id}` : base, {
+      method: a.google_event_id ? 'PATCH' : 'POST',
+      headers: {'content-type': 'application/json', authorization: `Bearer ${auth.accessToken}`},
+      body: JSON.stringify(event)
+    });
+    const out = await res.json().catch(() => ({}));
+    if (res.ok && out.id && out.id !== a.google_event_id) {
+      await env.DB.prepare('UPDATE agenda_items SET google_event_id = ? WHERE id = ?').bind(out.id, agendaId).run();
+    }
+  } catch { /* integração com o Google indisponível no momento: o agendamento no ATENDA segue normal */ }
+}
+
 async function putSla(env, b) {
   const stmts = PRIORITIES.map(p => {
     const v = b[p] || {};
@@ -1313,6 +1702,9 @@ async function route(req, env, url) {
   if (method === 'POST' && path === '/api/login') return login(req, env);
   if (method === 'POST' && path === '/api/logout') return logout(req, env);
   if (path.startsWith('/api/public/')) return publicRoute(req, env, url);
+  // Callback do OAuth do Google: chega por um redirect de fora, sem o cookie de sessão do ATENDA
+  // garantido — por isso a validação usa o "state" guardado em google_config, não o login.
+  if (method === 'GET' && path === '/api/google/callback') return googleOauthCallbackRoute(env, url);
 
   const user = await currentUser(req, env);
   if (method === 'GET' && path === '/api/state') return json(await loadState(env, user));
@@ -1332,6 +1724,8 @@ async function route(req, env, url) {
   if (seg[0] === 'reports' && seg[1] && !seg[2] && method === 'DELETE') { need(user, 'configure'); await deleteReport(env, seg[1]); return ok(); }
   if (seg[0] === 'tickets' && seg[2] === 'messages' && method === 'POST') { need(user, 'receive'); await postTicketMessage(env, user, Number(seg[1]), b); return ok(201); }
   if (seg[0] === 'tickets' && seg[2] === 'reports' && method === 'POST') { need(user, 'report'); await submitReport(env, user, Number(seg[1]), b); return ok(201); }
+  if (seg[0] === 'tickets' && seg[2] === 'autopag' && method === 'PATCH') { await saveAutopag(env, user, Number(seg[1]), b); return ok(); }
+  if (seg[0] === 'tickets' && seg[2] === 'safety' && method === 'PATCH') { await saveTicketSafety(env, user, Number(seg[1]), b); return ok(); }
   if (seg[0] === 'tickets' && seg[2] === 'agenda' && method === 'POST') { need(user, 'receive'); return json({id: await addAgenda(env, user, Number(seg[1]), b)}, 201); }
   if (seg[0] === 'agenda' && seg[1] && method === 'PATCH') { need(user, 'receive'); await patchAgenda(env, user, seg[1], b); return ok(); }
   if (seg[0] === 'reports' && seg[2] === 'review' && method === 'POST') { need(user, 'review'); await reviewReport(env, user, seg[1], b); return ok(); }
@@ -1449,12 +1843,28 @@ async function route(req, env, url) {
   if (seg[0] === 'omie' && seg[1] === 'sync-products' && method === 'POST') { need(user, 'configure'); return json({message: await syncProductsToOmie(env)}); }
   if (seg[0] === 'omie' && seg[1] === 'sync-services' && method === 'POST') { need(user, 'configure'); return json({message: await syncServicesToOmie(env)}); }
   if (seg[0] === 'invoices' && seg[1] && seg[2] === 'omie-nfse' && method === 'POST') { need(user, 'configure'); return json({message: await emitOmieNfse(env, seg[1])}); }
+  if (seg[0] === 'ai' && !seg[1] && method === 'PUT') { need(user, 'configure'); await saveAiConfig(env, b); return ok(); }
+  if (seg[0] === 'ai' && seg[1] === 'test' && method === 'POST') { need(user, 'configure'); return json({message: await testAiConnection(env)}); }
+  if (seg[0] === 'ai' && seg[1] === 'analyze-tickets' && method === 'POST') { need(user, 'receive'); return json({text: await analyzeRecurringTickets(env)}); }
+  if (seg[0] === 'tickets' && seg[2] === 'ai-summary' && method === 'POST') { need(user, 'receive'); return json({summary: await summarizeTicket(env, Number(seg[1]))}); }
+  if (seg[0] === 'guides' && seg[1] === 'draft' && method === 'POST') { need(user, 'receive'); return json(await draftSelfHelpGuide(env, b)); }
+  if (seg[0] === 'guides' && !seg[1] && method === 'POST') { need(user, 'receive'); await createGuide(env, b); return ok(201); }
+  if (seg[0] === 'guides' && seg[1] && method === 'DELETE') { need(user, 'configure'); await deleteGuide(env, seg[1]); return ok(); }
+  if (seg[0] === 'email' && !seg[1] && method === 'PUT') { need(user, 'configure'); await saveEmailConfig(env, b); return ok(); }
+  if (seg[0] === 'email' && seg[1] === 'test' && method === 'POST') {
+    need(user, 'configure');
+    const me = await env.DB.prepare('SELECT email FROM users WHERE id = ?').bind(user.id).first();
+    return json({message: await testEmailConnection(env, (me && me.email) || '')});
+  }
   if (seg[0] === 'report-fields' && !seg[1] && method === 'POST') { need(user, 'configure'); await addReportField(env, b); return ok(201); }
   if (seg[0] === 'report-fields' && seg[1] && seg[2] && method === 'DELETE') { need(user, 'configure'); await deleteReportField(env, seg[1], seg[2]); return ok(); }
   if (seg[0] === 'report-fields' && seg[1] && seg[2] && method === 'PATCH') { need(user, 'configure'); await patchReportFieldOptions(env, seg[1], seg[2], b); return ok(); }
   if (seg[0] === 'ticket-fields' && !seg[1] && method === 'POST') { need(user, 'configure'); await addTicketField(env, b); return ok(201); }
   if (seg[0] === 'ticket-fields' && seg[1] && method === 'PATCH') { need(user, 'configure'); await patchTicketFieldOptions(env, seg[1], b); return ok(); }
   if (seg[0] === 'ticket-fields' && seg[1] && method === 'DELETE') { need(user, 'configure'); await deleteTicketField(env, seg[1]); return ok(); }
+  if (seg[0] === 'google' && !seg[1] && method === 'PUT') { need(user, 'configure'); await saveGoogleConfig(env, b); return ok(); }
+  if (seg[0] === 'google' && seg[1] === 'auth-url' && method === 'GET') { need(user, 'configure'); return json({url: await googleAuthUrl(env, url)}); }
+  if (seg[0] === 'google' && seg[1] === 'disconnect' && method === 'POST') { need(user, 'configure'); await disconnectGoogle(env); return ok(); }
   if (path === '/api/fiscal' && method === 'PUT') { need(user, 'configure'); await putFiscal(env, b); return ok(); }
   if (path === '/api/sla' && method === 'PUT') { need(user, 'configure'); await putSla(env, b); return ok(); }
   fail(404, 'Não encontrado.');

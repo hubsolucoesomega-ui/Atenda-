@@ -136,7 +136,8 @@ CREATE TABLE IF NOT EXISTS tickets (
   custom_json TEXT NOT NULL DEFAULT '{}',
   archived INTEGER NOT NULL DEFAULT 0,
   scheduled_from TEXT NOT NULL DEFAULT '',
-  scheduled_to TEXT NOT NULL DEFAULT ''
+  scheduled_to TEXT NOT NULL DEFAULT '',
+  exec_to TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS ticket_messages (
@@ -175,6 +176,33 @@ CREATE TABLE IF NOT EXISTS closing_reports (
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_report_per_ticket
   ON closing_reports(ticket_id) WHERE status <> 'returned';
 
+-- Despesas de viagem (Autopag): uma linha por chamado, preenchida ao longo do atendimento
+-- e fechada (reembolso, NF) junto com o relatório de encerramento.
+CREATE TABLE IF NOT EXISTS travel_expenses (
+  ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
+  date_from TEXT NOT NULL DEFAULT '',
+  date_to TEXT NOT NULL DEFAULT '',
+  km REAL NOT NULL DEFAULT 0,
+  vehicle_rental REAL NOT NULL DEFAULT 0,
+  fuel REAL NOT NULL DEFAULT 0,
+  food REAL NOT NULL DEFAULT 0,
+  lodging REAL NOT NULL DEFAULT 0,
+  daily_rate REAL NOT NULL DEFAULT 0,
+  reimbursement REAL NOT NULL DEFAULT 0,
+  invoice_sent INTEGER NOT NULL DEFAULT 0,
+  invoice_attachment_id TEXT REFERENCES attachments(id),
+  closed INTEGER NOT NULL DEFAULT 0,
+  updated_text TEXT NOT NULL DEFAULT ''
+);
+
+-- EPIs e exames do chamado: registro rápido feito na abertura/atendimento, com aviso para quem tem a tela de RH.
+CREATE TABLE IF NOT EXISTS ticket_safety (
+  ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
+  epis TEXT NOT NULL DEFAULT '',
+  exams TEXT NOT NULL DEFAULT '',
+  updated_text TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS invoices (
   id TEXT PRIMARY KEY,
   number INTEGER NOT NULL UNIQUE,
@@ -202,6 +230,44 @@ CREATE TABLE IF NOT EXISTS omie_config (
   enabled INTEGER NOT NULL DEFAULT 0,
   last_sync_text TEXT NOT NULL DEFAULT '',
   last_test_text TEXT NOT NULL DEFAULT ''
+);
+
+-- Assistente de IA: chave configurada pelo gestor (resumo de chamados, análise de recorrência e tutoriais).
+CREATE TABLE IF NOT EXISTS ai_config (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  api_key TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 0,
+  last_test_text TEXT NOT NULL DEFAULT ''
+);
+
+-- Tutoriais de autoatendimento (ex.: "internet caiu, teste isso antes de abrir um chamado").
+CREATE TABLE IF NOT EXISTS self_help_guides (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL,
+  steps_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL DEFAULT ''
+);
+
+-- E-mail ao cliente (Resend): envia o relatório de encerramento por e-mail assim que é validado.
+CREATE TABLE IF NOT EXISTS email_config (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  api_key TEXT NOT NULL DEFAULT '',
+  from_email TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 0,
+  last_test_text TEXT NOT NULL DEFAULT ''
+);
+
+-- Google Agenda: sincronização automática dos agendamentos de visita (cria/atualiza evento sozinho).
+CREATE TABLE IF NOT EXISTS google_config (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  client_id TEXT NOT NULL DEFAULT '',
+  client_secret TEXT NOT NULL DEFAULT '',
+  refresh_token TEXT NOT NULL DEFAULT '',
+  calendar_id TEXT NOT NULL DEFAULT 'primary',
+  oauth_state TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 0,
+  last_sync_text TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS tasks (
@@ -265,7 +331,8 @@ CREATE TABLE IF NOT EXISTS agenda_items (
   address TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'Aberta' CHECK (status IN ('Aberta','Em andamento','Concluída','Cancelada')),
   created_by TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  google_event_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS agenda_by_date ON agenda_items (scheduled_date, scheduled_time);
 
