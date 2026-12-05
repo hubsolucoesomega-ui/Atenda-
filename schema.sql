@@ -192,7 +192,47 @@ CREATE TABLE IF NOT EXISTS travel_expenses (
   invoice_sent INTEGER NOT NULL DEFAULT 0,
   invoice_attachment_id TEXT REFERENCES attachments(id),
   closed INTEGER NOT NULL DEFAULT 0,
+  round_trip INTEGER NOT NULL DEFAULT 1,
   updated_text TEXT NOT NULL DEFAULT ''
+);
+
+-- Tipos de EPI cadastrados pelo RH (luva, óculos, colete, protetor...).
+CREATE TABLE IF NOT EXISTS epi_types (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+-- Entregas de EPI vinculadas ao técnico, com CA, validade e certificado assinado.
+CREATE TABLE IF NOT EXISTS epi_items (
+  id TEXT PRIMARY KEY,
+  technician TEXT NOT NULL,
+  epi_type TEXT NOT NULL,
+  product_line TEXT NOT NULL DEFAULT '',
+  ca_number TEXT NOT NULL DEFAULT '',
+  delivered_on TEXT NOT NULL,
+  expires_on TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'Entregue',
+  status_reason TEXT NOT NULL DEFAULT '',
+  signed_name TEXT NOT NULL DEFAULT '',
+  signed_at TEXT NOT NULL DEFAULT '',
+  signature_png TEXT NOT NULL DEFAULT '',
+  record_hash TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT ''
+);
+
+-- Exames do técnico: tipo, data de realização, vencimento e link da cópia.
+CREATE TABLE IF NOT EXISTS exam_records (
+  id TEXT PRIMARY KEY,
+  technician TEXT NOT NULL,
+  exam_type TEXT NOT NULL,
+  performed_on TEXT NOT NULL,
+  expires_on TEXT NOT NULL DEFAULT '',
+  file_link TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT ''
 );
 
 -- EPIs e exames do chamado: registro rápido feito na abertura/atendimento, com aviso para quem tem a tela de RH.

@@ -41,6 +41,7 @@ atenda-gratis/
 ├── migracao-v20.sql      # assistente de IA: resumo de chamados, análise de recorrência e tutoriais de autoatendimento (rodar uma vez)
 ├── migracao-v21.sql      # e-mail ao cliente (Resend): envia o relatório de encerramento validado por e-mail (rodar uma vez)
 ├── migracao-v22.sql      # Google Agenda automática (OAuth): cria/atualiza o evento sozinho ao agendar uma visita (rodar uma vez)
+├── migracao-v23.sql      # Viagens ida e volta + EPIs (tipos, entregas com certificado) e exames (rodar uma vez)
 ├── scripts/hash-password.mjs  # gera hash para trocar senhas
 ├── wrangler.toml         # configuração do Worker e do banco
 └── package.json
@@ -377,6 +378,7 @@ npx wrangler d1 execute atenda --remote --file=migracao-v19.sql
 npx wrangler d1 execute atenda --remote --file=migracao-v20.sql
 npx wrangler d1 execute atenda --remote --file=migracao-v21.sql
 npx wrangler d1 execute atenda --remote --file=migracao-v22.sql
+npx wrangler d1 execute atenda --remote --file=migracao-v23.sql
 ```
 
 No Cloudflare, pelo console do D1 (aba Console), cole o conteúdo de cada arquivo de migração (na ordem) e execute.

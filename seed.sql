@@ -34,6 +34,10 @@ INSERT OR IGNORE INTO fiscal_config (id, cnpj, legal_name, address, city, state,
 
 INSERT OR IGNORE INTO omie_config (id, app_key, app_secret, enabled, last_sync_text, last_test_text) VALUES (1, '', '', 0, '', '');
 INSERT OR IGNORE INTO ai_config (id, api_key, enabled, last_test_text) VALUES (1, '', 0, '');
+INSERT OR IGNORE INTO epi_types (id, name, active) VALUES ('epi-luva', 'Luva', 1);
+INSERT OR IGNORE INTO epi_types (id, name, active) VALUES ('epi-oculos', 'Óculos de proteção', 1);
+INSERT OR IGNORE INTO epi_types (id, name, active) VALUES ('epi-colete', 'Colete', 1);
+INSERT OR IGNORE INTO epi_types (id, name, active) VALUES ('epi-protetor', 'Protetor auricular', 1);
 INSERT OR IGNORE INTO email_config (id, api_key, from_email, enabled, last_test_text) VALUES (1, '', '', 0, '');
 INSERT OR IGNORE INTO google_config (id, client_id, client_secret, refresh_token, calendar_id, oauth_state, enabled, last_sync_text) VALUES (1, '', '', '', 'primary', '', 0, '');
 

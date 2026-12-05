@@ -740,9 +740,10 @@ function dashView() {
   if (tela('kanban')) qa.push(`<a class="btn" href="#/kanban">${ic('kanban')} Kanban</a>`);
   if (tela('relatorios')) qa.push(`<a class="btn" href="#/relatorios">${ic('relatorios')} Relatórios</a>`);
   if (ch) qa.push(`<button class="btn" data-act="csvTickets">${ic('download')} Exportar CSV</button>`);
-  return pageHead('Dashboard', 'Visão gerencial e operacional do atendimento.') + kpis + `
+  // Ações rápidas ficam logo abaixo do título, antes dos indicadores.
+  return pageHead('Dashboard', 'Visão gerencial e operacional do atendimento.') +
+    (qa.length ? `<div class="card" style="margin-bottom:16px"><h2>Ações rápidas</h2><div class="quick">${qa.join('')}</div></div>` : '') + kpis + `
     <div class="col-stack">
-      ${qa.length ? `<div class="card"><h2>Ações rápidas</h2><div class="quick">${qa.join('')}</div></div>` : ''}
       <div class="card"><h2>Próximos vencimentos</h2>${miniList(venc, t => `<span class="badge dot ${SLA_CLASS[t.sla]}">${SLA_LABEL[t.sla]}</span>`, 'Nenhum chamado em risco de SLA.', t => `${t.client} · ${t.due}`)}</div>
     </div>
     <div class="card"><div class="card-head"><h2>Últimos chamados</h2>${ch ? '<a class="btn ghost sm" href="#/chamados">Ver todos</a>' : ''}</div>${ticketTable(T.slice(0, 6))}</div>`;
@@ -822,7 +823,7 @@ function novoView() {
         <div id="sched-fields" class="grid2" style="margin-top:12px">
           <label>Data de abertura do chamado<input type="date" name="scheduledFrom" value="${todayIso()}" data-change="visitDate"></label>
           <label>Programação de execução · De<input type="date" name="scheduledTo" data-change="visitDate"></label>
-          <label>Programação de execução · Até<input type="date" name="execTo"></label></div>
+          <label>Programação de execução · Até<input type="date" name="execTo" data-change="visitDate"></label></div>
         ${camposProducao.length ? `<fieldset class="plain" id="prod-fields" style="display:none;margin-top:12px"><legend>Dados de produção</legend><div class="grid2 optbox">${fieldsHtml(camposProducao, 't_')}</div></fieldset>` : ''}`)}
       ${bloco('Anexos', anexos.length ? 'Imagem ou PDF, até 5 MB cada.' : '', anexos.length ? `<fieldset class="plain"><legend class="sr">Anexos</legend><div class="grid2 optbox">${fieldsHtml(anexos, 't_')}</div></fieldset>`
         : `<p class="muted" style="margin:0">Nenhum campo de anexo configurado.${can('configure') ? ' Crie um campo do tipo “Anexo” em Chamados → Customizar chamados.' : ''}</p>`)}
@@ -1080,7 +1081,7 @@ function detalheView(id) {
             <form class="stack" data-form="report" data-id="${t.id}">
               <div class="grid2">
                 <label>Tipo de relatório<select name="tpl" data-change="tplChange">${Object.entries(TEMPLATES).map(([k, v]) => `<option value="${k}">${h(v.name)}</option>`).join('')}</select></label>
-                <label>Tipo de serviço<select name="svc" required><option value="">Selecione</option>${S.services.filter(s => s.active).map(s => `<option value="${h(s.id)}">${h(s.code)} · ${h(s.name)}</option>`).join('')}</select></label>
+                <label style="display:none">Tipo de serviço<select name="svc"><option value="">Selecione</option>${S.services.filter(s => s.active).map(s => `<option value="${h(s.id)}">${h(s.code)} · ${h(s.name)}</option>`).join('')}</select></label>
               </div>
               <div id="repFields" class="stack">${reportFieldsHtml('service')}</div>
               ${t.autopag ? `<fieldset class="plain"><legend>Fechamento da Autopag</legend><div class="grid2">
@@ -1128,31 +1129,29 @@ function diasEntre(de, ate) {
   const d = (new Date(ate + 'T00:00:00') - new Date(de + 'T00:00:00')) / 86400000;
   return d > 0 ? Math.round(d) + 1 : (de === ate ? 1 : 0);
 }
+/* Resumo no chamado: situação de EPIs e exames dos técnicos agendados (o cadastro fica na tela RH). */
 function epiExameTicketHtml(t) {
-  const s = t.safety;
-  const canEdit = can('receive') && !t.archived && t.status !== 'Resolvido' && t.status !== 'Cancelado';
-  return `<details class="card collapse">
-    <summary><h2>EPIs e exames</h2>${s && (s.epis || s.exams) ? '<span class="badge b-ok">Preenchido</span>' : '<span class="muted">Nada registrado</span>'}</summary>
-    <div class="collapse-body">
-      ${canEdit ? `<form class="stack" data-form="safety" data-id="${t.id}">
-        <label>EPIs entregues<textarea name="epis" maxlength="2000" placeholder="Ex.: capacete, luvas, botina, CA 00000">${h(s ? s.epis : '')}</textarea></label>
-        <label>Exames realizados<textarea name="exams" maxlength="2000" placeholder="Ex.: exame admissional feito em 10/01, aptidão confirmada">${h(s ? s.exams : '')}</textarea></label>
-        <p class="muted" style="margin:0">Ao salvar, o RH é avisado automaticamente.</p>
-        <div class="actions"><button class="btn primary" type="submit">Salvar e notificar RH</button></div>
-      </form>` : `<div class="props">
-        <div class="pr"><span>EPIs entregues</span><div>${s && s.epis ? h(s.epis) : '—'}</div></div>
-        <div class="pr"><span>Exames realizados</span><div>${s && s.exams ? h(s.exams) : '—'}</div></div>
-      </div>`}
-    </div>
-  </details>`;
+  if (!tela('rh')) return '';
+  const techs = [...new Set(S.agenda.filter(a => a.ticketId === t.id).map(a => a.technician).filter(Boolean))];
+  if (!techs.length) return `<div class="card"><h2>EPIs e exames</h2><p class="muted" style="margin:0">Agende uma visita para ver os EPIs e exames do técnico.</p></div>`;
+  const rh = S.rhData || {epis: [], exams: []};
+  const linhas = techs.map(n => {
+    const pend = rh.epis.filter(e => e.technician === n && EPI_PENDENTE(e)).length;
+    const venc = rh.exams.filter(x => x.technician === n && examStatusOf(x) === 'Vencido').length;
+    const situacao = !pend && !venc ? '<strong>Em dia</strong>' : `<strong>${pend} EPI(s) pendente(s) · ${venc} exame(s) vencido(s)</strong>`;
+    return `<div class="pr"><span>${h(n)}</span><div>${situacao} · <a href="#/rh">Abrir RH</a></div></div>`;
+  }).join('');
+  return `<div class="card"><h2>EPIs e exames dos técnicos</h2><div class="props">${linhas}</div></div>`;
 }
+/* KM considerado: o informado, dobrado quando o deslocamento é ida e volta. */
+function kmConsiderado(a) { const km = Number(a.km) || 0; return (a.roundTrip ? km * 2 : km).toLocaleString('pt-BR'); }
 function autopagTicketHtml(t) {
   const a = t.autopag;
   const total = a ? (Number(a.vehicleRental) + Number(a.fuel) + Number(a.food) + Number(a.lodging) + Number(a.dailyRate) * diasEntre(a.dateFrom, a.dateTo)) : 0;
   if (a && a.closed) {
     return `<div class="card"><h2>Despesas de viagem (Autopag)</h2><div class="props">
       <div class="pr"><span>Período</span><div>${a.dateFrom ? fmtDate(a.dateFrom) : '—'} a ${a.dateTo ? fmtDate(a.dateTo) : '—'}</div></div>
-      <div class="pr"><span>KM rodado</span><div>${h(String(a.km))}</div></div>
+      <div class="pr"><span>KM considerado</span><div>${kmConsiderado(a)}${a.roundTrip ? ' (ida e volta)' : ' (um sentido)'}</div></div>
       <div class="pr"><span>Locação de veículo</span><div>R$ ${money(a.vehicleRental)}</div></div>
       <div class="pr"><span>Combustível</span><div>R$ ${money(a.fuel)}</div></div>
       <div class="pr"><span>Alimentação</span><div>R$ ${money(a.food)}</div></div>
@@ -1164,13 +1163,16 @@ function autopagTicketHtml(t) {
     </div><p class="muted" style="margin:10px 0 0">Despesa encerrada junto com o relatório.</p></div>`;
   }
   const canEdit = can('receive') && !t.archived && t.status !== 'Resolvido' && t.status !== 'Cancelado';
+  const fixo = !!t.scheduledTo;
   return `<div class="card"><h2>Despesas de viagem (Autopag)</h2>
-    ${a ? `<p class="muted" style="margin:0 0 10px">Custo lançado até agora: <strong>R$ ${money(total)}</strong></p>` : ''}
+    ${a ? `<p class="muted" style="margin:0 0 10px">Custo lançado até agora: <strong>R$ ${money(total)}</strong> · KM considerado: <strong>${kmConsiderado(a)}</strong></p>` : ''}
+    ${fixo ? '<p class="muted" style="margin:0 0 10px">O período segue a programação de execução do chamado.</p>' : ''}
     ${canEdit ? `<form class="stack" data-form="autopag" data-id="${t.id}">
       <div class="grid2">
-        <label>Data · De<input type="date" name="dateFrom" value="${h(a ? a.dateFrom : '')}"></label>
-        <label>Data · Até<input type="date" name="dateTo" value="${h(a ? a.dateTo : '')}"></label>
-        <label>KM rodado<input type="number" step="any" min="0" name="km" value="${a ? a.km : 0}"></label>
+        <label>Data · De<input type="date" name="dateFrom" value="${h(fixo ? t.scheduledTo : (a ? a.dateFrom : ''))}" ${fixo ? 'readonly' : ''}></label>
+        <label>Data · Até<input type="date" name="dateTo" value="${h(fixo ? (t.execTo || t.scheduledTo) : (a ? a.dateTo : ''))}" ${fixo ? 'readonly' : ''}></label>
+        <label>KM rodado (um sentido)<input type="number" step="any" min="0" name="km" value="${a ? a.km : 0}"></label>
+        <label class="check" style="align-self:end"><input type="checkbox" name="roundTrip" ${a ? (a.roundTrip ? 'checked' : '') : 'checked'}> Deslocamento ida e volta (KM dobrado)</label>
         <label>Locação de veículo (R$)<input type="number" step="any" min="0" name="vehicleRental" value="${a ? a.vehicleRental : 0}"></label>
         <label>Combustível (R$)<input type="number" step="any" min="0" name="fuel" value="${a ? a.fuel : 0}"></label>
         <label>Alimentação (R$)<input type="number" step="any" min="0" name="food" value="${a ? a.food : 0}"></label>
@@ -1189,15 +1191,16 @@ function visitHintHtml(abertura, execucao) {
 function agendaFieldsHtml(p) {
   return `<div class="grid2">
     <label>Tipo de tarefa<select name="${p}type">${selectOpts(AGENDA_TYPES, AGENDA_TYPES[0])}</select></label>
-    <label>Data<input type="date" name="${p}date" value="${todayIso()}" data-change="visitTouched"></label>
+    <label>Data · De<input type="date" name="${p}date" value="${todayIso()}" data-change="visitTouched"></label>
+    <label>Data · Até<input type="date" name="${p}dateTo" value="${todayIso()}" data-change="visitTouched"></label>
     <label>Hora<input type="time" name="${p}time" value="09:00"></label>
     <label>Técnico<select name="${p}technician">${selectOpts(agents(), S.me.name, 'Selecione')}</select></label>
     <label style="grid-column:1/-1">Endereço (em branco usa o endereço do cliente)<input name="${p}address" maxlength="255" placeholder="Rua, número, bairro, cidade"></label>
   </div>`;
 }
 function agendaPayload(f, p) {
-  return {taskType: f.elements[p + 'type'].value, date: f.elements[p + 'date'].value, time: f.elements[p + 'time'].value,
-    technician: f.elements[p + 'technician'].value, address: f.elements[p + 'address'].value};
+  return {taskType: f.elements[p + 'type'].value, date: f.elements[p + 'date'].value, dateTo: f.elements[p + 'dateTo'] ? f.elements[p + 'dateTo'].value : '',
+    time: f.elements[p + 'time'].value, technician: f.elements[p + 'technician'].value, address: f.elements[p + 'address'].value};
 }
 /* Link que abre o Google Agenda já preenchido com a visita (duração de 1 hora, horário de São Paulo). */
 function googleAgendaUrl(a, t) {
@@ -1283,7 +1286,6 @@ function clientIssues(r) {
   const issues = r.fields.filter(f => f.required && !String(r.values[f.id] || '').trim()).map(f => `Campo obrigatório vazio: ${f.label}.`);
   if (!(Number(r.values.value) > 0)) issues.push('O relatório precisa de um "Valor (R$)" maior que zero.');
   if (!fiscalOk()) issues.push('Dados fiscais incompletos ou CNPJ inválido (Configurações → Dados fiscais).');
-  if (!r.serviceName) issues.push('Tipo de serviço não informado.');
   return issues;
 }
 function canReview(r) { return r.status === 'pending' && r.authorId !== S.me.id && can('review'); }
@@ -1322,6 +1324,7 @@ function reviewPanel(r) {
     ${r.feedback ? `<div class="notice">${h(r.feedback)}</div>` : ''}
     ${r.status !== 'pending' ? '' : ok ? `<form class="stack" data-form="review" data-id="${r.id}">
         <label>Observação da revisão<textarea name="feedback" maxlength="2000"></textarea></label>
+        ${r.serviceName ? '' : `<label style="margin-bottom:10px">Tipo de serviço (para a NF-e) · escolhido na validação<select name="service"><option value="">Selecione</option>${S.services.filter(s => s.active).map(s => `<option value="${h(s.id)}">${h(s.code)} · ${h(s.name)}</option>`).join('')}</select></label>`}
         <div class="actions"><button class="btn" name="decision" value="return" type="submit">Devolver</button><button class="btn primary" name="decision" value="approve" type="submit">Validar relatório</button></div>
       </form>` : `<div class="notice">${r.authorId === S.me.id ? 'O autor não pode validar o próprio relatório.' : 'Seu perfil não possui permissão de validação.'} A revisão deve ser feita por outro usuário ativo, com perfil de validador.</div>`}
   </div>`;
@@ -1763,13 +1766,142 @@ function avisosView() {
     </div>`;
 }
 
+/* ==================== RH \u00b7 EPIs e exames do t\u00e9cnico ==================== */
+let RHT = {tab: 'vencimentos', tec: '', prefill: null};
+const isoDaysFromNow = years => { const d = new Date(); d.setFullYear(d.getFullYear() + years); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// Situa\u00e7\u00e3o do EPI: "Entregue" vira "Vencido" quando passa da validade.
+function epiStatusOf(e) {
+  if (e.status !== 'Entregue') return e.status;
+  return e.expiresOn && e.expiresOn < todayIso() ? 'Vencido' : 'Em dia';
+}
+// Situa\u00e7\u00e3o do exame: vencido, vence em at\u00e9 30 dias, ou em dia.
+function examStatusOf(x) {
+  if (!x.expiresOn) return 'Sem vencimento';
+  const d = diasAte(x.expiresOn);
+  return d < 0 ? 'Vencido' : d <= 30 ? `Vence em ${d} dia${d === 1 ? '' : 's'}` : 'Em dia';
+}
+const EPI_PENDENTE = e => ['Vencido', 'Descartado', 'Perdido'].includes(epiStatusOf(e));
+function epiCertificateHtml(e) {
+  return `<div><h2 style="margin:0 0 4px">Certificado de entrega de EPI</h2>
+    <p class="muted" style="margin:0 0 12px">Entrega registrada com assinatura eletr\u00f4nica do t\u00e9cnico.</p>
+    <dl class="dl">
+      <div><dt>T\u00e9cnico</dt><dd>${h(e.technician)}</dd></div>
+      <div><dt>EPI</dt><dd>${h(e.epiType)}${e.productLine ? ' \u00b7 ' + h(e.productLine) : ''}</dd></div>
+      <div><dt>CA</dt><dd>${h(e.caNumber || '\u2014')}</dd></div>
+      <div><dt>Entrega</dt><dd>${fmtDate(e.deliveredOn)}</dd></div>
+      <div><dt>Validade</dt><dd>${e.expiresOn ? fmtDate(e.expiresOn) : '\u2014'}</dd></div>
+      <div><dt>Situa\u00e7\u00e3o</dt><dd>${h(epiStatusOf(e))}</dd></div>
+    </dl>
+    <p style="margin:14px 0 4px">Assinado por ${h(e.signedName)} em ${h(e.signedAt)}:</p>
+    <img src="${h(e.signaturePng)}" alt="Assinatura" style="max-width:360px;width:100%;border:1px solid #ccc;border-radius:8px;background:#fff">
+    <p class="muted" style="font-size:12px;margin-top:12px">C\u00f3digo de verifica\u00e7\u00e3o (SHA-256): ${h(e.recordHash)}</p></div>`;
+}
+/* Assinatura desenhada com mouse, toque ou caneta. Recriada a cada render; marca data-signed quando há traço. */
+function initSigPad() {
+  const c = $('#sig-pad'); if (!c || c.dataset.init) return; c.dataset.init = '1';
+  const ctx = c.getContext('2d'); ctx.lineWidth = 2.5; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
+  const pos = e => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height]; };
+  let down = false, last = null;
+  c.addEventListener('pointerdown', e => { down = true; last = pos(e); c.setPointerCapture(e.pointerId); e.preventDefault(); });
+  c.addEventListener('pointermove', e => {
+    if (!down) return;
+    const p = pos(e); ctx.beginPath(); ctx.moveTo(last[0], last[1]); ctx.lineTo(p[0], p[1]); ctx.stroke();
+    last = p; c.dataset.signed = '1';
+  });
+  const up = () => { down = false; };
+  c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
+}
+function epiFormHtml(rh) {
+  setTimeout(initSigPad, 0);
+  const p = RHT.prefill || {};
+  const tecSel = p.technician || RHT.tec || '';
+  const tecOpts = agents().map(n => `<option ${n === tecSel ? 'selected' : ''}>${h(n)}</option>`).join('');
+  const tipoOpts = rh.epiTypes.map(t => `<option ${t.name === p.epiType ? 'selected' : ''}>${h(t.name)}</option>`).join('');
+  return `<div class="card"><h2>${p.replacesId ? 'Providenciar novo EPI' : 'Registrar entrega de EPI'}</h2>
+    <form class="stack" data-form="epi">
+      <input type="hidden" name="replacesId" value="${h(p.replacesId || '')}">
+      <div class="grid2">
+        <label>T\u00e9cnico<select name="technician" required>${tecOpts}</select></label>
+        <label>Tipo de EPI<select name="epiType" required>${tipoOpts}</select></label>
+        <label>Linha do EPI<input name="productLine" maxlength="120" value="${h(p.productLine || '')}" placeholder="Ex.: linha mec\u00e2nica"></label>
+        <label>CA<input name="caNumber" maxlength="30" value="${h(p.caNumber || '')}" placeholder="Ex.: 12345"></label>
+        <label>Data de entrega<input type="date" name="deliveredOn" required value="${todayIso()}"></label>
+        <label>Validade<input type="date" name="expiresOn" value="${isoDaysFromNow(1)}"></label>
+        <label>Nome de quem assina<input name="signedName" maxlength="120" required value="${h(tecSel)}"></label>
+      </div>
+      <div>
+        <span class="muted">Assinatura do t\u00e9cnico (desenhe com o dedo ou o mouse)</span>
+        <canvas id="sig-pad" width="600" height="180" style="width:100%;max-width:600px;height:180px;background:#fff;border:1px solid #888;border-radius:8px;touch-action:none;display:block"></canvas>
+        <button class="btn sm" type="button" data-act="sigClear" style="margin-top:6px">Limpar assinatura</button>
+      </div>
+      <div class="actions"><button class="btn primary" type="submit">Salvar entrega e gerar certificado</button></div>
+    </form></div>`;
+}
+function examFormHtml(rh) {
+  const tecOpts = agents().map(n => `<option ${n === RHT.tec ? 'selected' : ''}>${h(n)}</option>`).join('');
+  const tipos = [...new Set(rh.exams.map(x => x.examType))];
+  return `<div class="card"><h2>Registrar exame</h2>
+    <form class="stack" data-form="exam">
+      <div class="grid2">
+        <label>T\u00e9cnico<select name="technician" required>${tecOpts}</select></label>
+        <label>Tipo de exame<input name="examType" required maxlength="120" list="exam-types" placeholder="Ex.: admissional, peri\u00f3dico, NR-35"><datalist id="exam-types">${tipos.map(t => `<option value="${h(t)}">`).join('')}</datalist></label>
+        <label>Data de realiza\u00e7\u00e3o<input type="date" name="performedOn" required value="${todayIso()}"></label>
+        <label>Vencimento<input type="date" name="expiresOn"></label>
+        <label style="grid-column:1/-1">Link da c\u00f3pia do exame<input name="fileLink" maxlength="500" placeholder="https://..."></label>
+        <label style="grid-column:1/-1">Observa\u00e7\u00e3o<input name="notes" maxlength="500"></label>
+      </div>
+      <div class="actions"><button class="btn primary" type="submit">Salvar exame</button></div>
+    </form></div>`;
+}
 function rhSegurancaView() {
-  const rows = S.rhSafety || [];
-  return pageHead('RH \u00b7 EPIs e exames', 'S\u00f3 o que foi registrado de EPIs e exames em cada chamado \u2014 sem acesso ao restante do chamado.') + `
-    <div class="card">${rows.length ? `<div class="table-scroll"><table><thead><tr><th>Chamado</th><th>Cliente</th><th>EPIs entregues</th><th>Exames realizados</th><th>Atualizado</th></tr></thead><tbody>
-      ${rows.map(r => `<tr><td>#${r.ticketId}</td><td>${h(r.client)}</td><td>${h(r.epis) || '\u2014'}</td><td>${h(r.exams) || '\u2014'}</td><td>${h(r.updated)}</td></tr>`).join('')}
-      </tbody></table></div>` : '<p class="muted">Nenhum registro de EPI ou exame ainda.</p>'}
-    </div>`;
+  const rh = S.rhData || {epiTypes: [], epis: [], exams: []};
+  const tec = RHT.tec;
+  const epis = rh.epis.filter(e => !tec || e.technician === tec);
+  const exams = rh.exams.filter(x => !tec || x.technician === tec);
+  const tabs = [['vencimentos', 'Vencimentos'], ['epis', 'EPIs'], ['exames', 'Exames'], ['tipos', 'Tipos de EPI']];
+  const filtro = `<label style="max-width:320px">T\u00e9cnico<select data-change="rhTec"><option value="">Todos</option>${agents().map(n => `<option ${n === tec ? 'selected' : ''}>${h(n)}</option>`).join('')}</select></label>`;
+  let corpo = '';
+  if (RHT.tab === 'vencimentos') {
+    const itensEpi = epis.filter(e => EPI_PENDENTE(e) || (e.status === 'Entregue' && e.expiresOn && diasAte(e.expiresOn) <= 30))
+      .map(e => `<tr><td>${h(e.technician)}</td><td>EPI \u00b7 ${h(e.epiType)}</td><td>${h(epiStatusOf(e))}${e.expiresOn ? ` \u00b7 validade ${fmtDate(e.expiresOn)}` : ''}</td>
+        <td><button class="btn sm primary" data-act="epiReplace" data-id="${h(e.id)}">Providenciar novo</button></td></tr>`);
+    const itensExame = exams.filter(x => ['Vencido'].includes(examStatusOf(x)) || (x.expiresOn && diasAte(x.expiresOn) <= 30))
+      .map(x => `<tr><td>${h(x.technician)}</td><td>Exame \u00b7 ${h(x.examType)}</td><td>${h(examStatusOf(x))}</td>
+        <td><button class="btn sm" data-act="rhTab" data-v="exames">Registrar renova\u00e7\u00e3o</button></td></tr>`);
+    const linhas = [...itensEpi, ...itensExame];
+    corpo = `<div class="card"><h2>Vencimentos e pend\u00eancias</h2>
+      ${linhas.length ? `<div class="table-scroll"><table><thead><tr><th>T\u00e9cnico</th><th>Item</th><th>Situa\u00e7\u00e3o</th><th></th></tr></thead><tbody>${linhas.join('')}</tbody></table></div>`
+        : '<p class="muted" style="margin:0">Nada vencido nem vencendo nos pr\u00f3ximos 30 dias.</p>'}</div>`;
+  } else if (RHT.tab === 'epis') {
+    const linhas = epis.map(e => {
+      const st = epiStatusOf(e);
+      return `<tr><td>${h(e.technician)}</td><td>${h(e.epiType)}</td><td>${h(e.productLine || '\u2014')} \u00b7 CA ${h(e.caNumber || '\u2014')}</td><td>${fmtDate(e.deliveredOn)}</td>
+        <td>${e.expiresOn ? fmtDate(e.expiresOn) : '\u2014'}</td><td>${h(st)}</td>
+        <td class="no-print" style="white-space:nowrap">
+          <button class="btn sm" data-act="epiCertificate" data-id="${h(e.id)}">Certificado</button>
+          ${e.status === 'Entregue' ? `<button class="btn sm" data-act="epiSet" data-id="${h(e.id)}" data-v="Descartado">Descartado</button> <button class="btn sm" data-act="epiSet" data-id="${h(e.id)}" data-v="Perdido">Perdido</button>` : ''}
+          ${EPI_PENDENTE(e) ? `<button class="btn sm primary" data-act="epiReplace" data-id="${h(e.id)}">Providenciar novo</button>` : ''}
+        </td></tr>`;
+    });
+    corpo = `${epiFormHtml(rh)}<div class="card"><h2>EPIs entregues</h2>
+      ${linhas.length ? `<div class="table-scroll"><table><thead><tr><th>T\u00e9cnico</th><th>EPI</th><th>Linha \u00b7 CA</th><th>Entrega</th><th>Validade</th><th>Situa\u00e7\u00e3o</th><th class="no-print"></th></tr></thead><tbody>${linhas.join('')}</tbody></table></div>`
+        : '<p class="muted" style="margin:0">Nenhum EPI entregue ainda.</p>'}</div>`;
+  } else if (RHT.tab === 'exames') {
+    const linhas = exams.map(x => `<tr><td>${h(x.technician)}</td><td>${h(x.examType)}</td><td>${fmtDate(x.performedOn)}</td><td>${x.expiresOn ? fmtDate(x.expiresOn) : '\u2014'}</td>
+      <td>${h(examStatusOf(x))}</td><td>${x.fileLink ? `<a href="${h(x.fileLink)}" target="_blank" rel="noopener">Abrir c\u00f3pia</a>` : '\u2014'}</td></tr>`);
+    corpo = `${examFormHtml(rh)}<div class="card"><h2>Exames</h2>
+      ${linhas.length ? `<div class="table-scroll"><table><thead><tr><th>T\u00e9cnico</th><th>Tipo</th><th>Realizado em</th><th>Vencimento</th><th>Situa\u00e7\u00e3o</th><th>C\u00f3pia</th></tr></thead><tbody>${linhas.join('')}</tbody></table></div>`
+        : '<p class="muted" style="margin:0">Nenhum exame registrado ainda.</p>'}</div>`;
+  } else {
+    const linhas = rh.epiTypes.map(t => `<tr><td>${h(t.name)}</td></tr>`).join('');
+    corpo = `<div class="card"><h2>Tipos de EPI</h2><table><tbody>${linhas || '<tr><td class="muted">Nenhum tipo cadastrado.</td></tr>'}</tbody></table>
+      <form class="stack" data-form="epiType" style="margin-top:12px"><label>Novo tipo de EPI<input name="name" required maxlength="80" placeholder="Ex.: bota, capacete"></label>
+      <div class="actions"><button class="btn primary" type="submit">Cadastrar tipo</button></div></form></div>`;
+  }
+  return pageHead('RH \u00b7 EPIs e exames', 'Controle por t\u00e9cnico: EPIs entregues com certificado assinado, exames e vencimentos.') +
+    `<div class="card" style="margin-bottom:12px"><div class="actions" style="flex-wrap:wrap;align-items:flex-end">${filtro}</div></div>
+    <div class="tabs no-print" role="tablist">${tabs.map(([k, l]) => `<button class="tab ${RHT.tab === k ? 'on' : ''}" role="tab" data-act="rhTab" data-v="${k}">${l}</button>`).join('')}</div>
+    ${corpo}`;
 }
 function analiseView() {
   const c = can('configure');
@@ -1921,6 +2053,24 @@ function render() {
 
 /* ==================== Ações ==================== */
 const FORMS = {
+  async epi(f) {
+    const c = $('#sig-pad');
+    if (!c || c.dataset.signed !== '1') throw new Error('Desenhe a assinatura do técnico antes de salvar.');
+    const d = Object.fromEntries(new FormData(f));
+    await api('POST', '/api/epis', {technician: d.technician, epiType: d.epiType, productLine: d.productLine, caNumber: d.caNumber, deliveredOn: d.deliveredOn, expiresOn: d.expiresOn, signedName: d.signedName, signature: c.toDataURL('image/png'), replacesId: d.replacesId});
+    RHT.prefill = null; RHT.tab = 'epis';
+    return 'EPI registrado. Certificado disponível na lista.';
+  },
+  async exam(f) {
+    const d = Object.fromEntries(new FormData(f));
+    await api('POST', '/api/exams', {technician: d.technician, examType: d.examType, performedOn: d.performedOn, expiresOn: d.expiresOn, fileLink: d.fileLink, notes: d.notes});
+    return 'Exame registrado.';
+  },
+  async epiType(f) {
+    await api('POST', '/api/epi-types', {name: Object.fromEntries(new FormData(f)).name});
+    RHT.tab = 'tipos';
+    return 'Tipo de EPI cadastrado.';
+  },
   async newTicket(f) {
     const d = Object.fromEntries(new FormData(f));
     const payload = {title: d.title, client: d.client, category: d.category, sector: d.sector, priority: d.priority, description: d.description, unitId: d.unitId || '', equipmentId: d.equipmentId || '', scheduledFrom: d.scheduledFrom || '', scheduledTo: d.scheduledTo || '', execTo: d.execTo || ''};
@@ -1971,7 +2121,7 @@ const FORMS = {
   },
   async review(f, submitter) {
     const approve = !!submitter && submitter.value === 'approve';
-    await api('POST', `/api/reports/${f.dataset.id}/review`, {approve, feedback: f.elements.feedback.value});
+    await api('POST', `/api/reports/${f.dataset.id}/review`, {approve, feedback: f.elements.feedback.value, service: f.elements.service ? f.elements.service.value : ''});
     selRep = null;
     return approve ? 'Relatório validado. NF-e demonstrativa gerada.' : 'Relatório devolvido para correção.';
   },
@@ -2121,14 +2271,17 @@ const FORMS = {
   }
 };
 const CHANGES = {
+  rhTec(el) { RHT.tec = el.value; RHT.prefill = null; render(); },
   docUpload: el => docUpload(el),
   // A data da visita acompanha a execução (ou a abertura, se não houver execução), enquanto ela não for alterada à mão.
   visitDate(el) {
     const f = el.form; if (!f) return;
     const abertura = f.elements.scheduledFrom ? f.elements.scheduledFrom.value : '';
     const execucao = f.elements.scheduledTo ? f.elements.scheduledTo.value : '';
-    const visita = f.elements.a_date;
+    const visita = f.elements.a_date, visitaAte = f.elements.a_dateTo;
     if (visita && visita.dataset.touched !== '1') visita.value = execucao || abertura;
+    const execAte = f.elements.execTo ? f.elements.execTo.value : '';
+    if (visitaAte && visitaAte.dataset.touched !== '1') visitaAte.value = execAte || execucao || abertura;
     const hint = $('#visit-hint'); if (hint) hint.innerHTML = visitHintHtml(abertura, execucao);
   },
   visitTouched(el) { el.dataset.touched = '1'; },
@@ -2178,6 +2331,27 @@ const CHANGES = {
   toggleService(el) { return act(() => api('PATCH', `/api/services/${el.dataset.id}`, {active: el.checked}).then(() => 'Serviço atualizado.')); }
 };
 const ACTS = {
+  rhTab(el) { RHT.tab = el.dataset.v; RHT.prefill = null; render(); },
+  // Providenciar novo EPI: abre o formulário já preenchido com os dados do anterior.
+  epiReplace(el) {
+    const e = S.rhData.epis.find(x => x.id === el.dataset.id); if (!e) return;
+    RHT.prefill = {technician: e.technician, epiType: e.epiType, productLine: e.productLine, caNumber: e.caNumber, replacesId: e.id};
+    RHT.tab = 'epis'; render(); window.scrollTo(0, 0);
+  },
+  epiSet(el) {
+    const v = el.dataset.v;
+    const reason = prompt(v === 'Perdido' ? 'Motivo da perda (opcional):' : 'Motivo do descarte (opcional):', '');
+    if (reason === null) return;
+    return act(() => api('PATCH', `/api/epis/${el.dataset.id}`, {status: v, reason}).then(() => `EPI marcado como ${v.toLowerCase()}.`), el);
+  },
+  epiCertificate(el) {
+    const e = S.rhData.epis.find(x => x.id === el.dataset.id); if (!e) return;
+    openModal('Certificado de entrega de EPI', epiCertificateHtml(e), true);
+  },
+  sigClear() {
+    const c = $('#sig-pad'); if (!c) return;
+    c.getContext('2d').clearRect(0, 0, c.width, c.height); c.dataset.signed = '';
+  },
   // Ditado por voz (Web Speech API) para qualquer textarea com botão de microfone ao lado.
   micToggle(el) {
     const ta = el.closest('.mic-field').querySelector('textarea');

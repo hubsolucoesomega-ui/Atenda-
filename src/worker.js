@@ -376,6 +376,7 @@ function screensFor(seg) {
   if (s === 'guides') return ['analise', 'config', 'novo', 'chamados'];
   if (s === 'email') return ['config'];
   if (s === 'google') return ['config'];
+  if (s === 'epis' || s === 'exams' || s === 'epi-types') return ['rh'];
   return null;
 }
 
@@ -492,7 +493,7 @@ async function loadStateBase(env, user) {
       autopagByTicket[a.ticket_id] = {
         dateFrom: a.date_from || '', dateTo: a.date_to || '', km: a.km || 0,
         vehicleRental: a.vehicle_rental || 0, fuel: a.fuel || 0, food: a.food || 0, lodging: a.lodging || 0,
-        dailyRate: a.daily_rate || 0, reimbursement: a.reimbursement || 0, invoiceSent: !!a.invoice_sent,
+        dailyRate: a.daily_rate || 0, roundTrip: a.round_trip !== 0, reimbursement: a.reimbursement || 0, invoiceSent: !!a.invoice_sent,
         invoiceAttachmentId: a.invoice_attachment_id || '', closed: !!a.closed, updated: a.updated_text || ''
       };
     }
@@ -510,6 +511,22 @@ async function loadStateBase(env, user) {
       }
     }
   } catch { /* migração v19 ainda não aplicada */ }
+  // Controle de EPIs e exames por técnico: só para quem tem a tela de RH.
+  let rhData = {epiTypes: [], epis: [], exams: []};
+  if (user.screens.includes('rh')) {
+    try {
+      rhData.epiTypes = (await db.prepare('SELECT * FROM epi_types WHERE active = 1 ORDER BY name').all()).results.map(x => ({id: x.id, name: x.name}));
+      rhData.epis = (await db.prepare('SELECT * FROM epi_items ORDER BY delivered_on DESC, created_at DESC').all()).results.map(e => ({
+        id: e.id, technician: e.technician, epiType: e.epi_type, productLine: e.product_line, caNumber: e.ca_number,
+        deliveredOn: e.delivered_on, expiresOn: e.expires_on, status: e.status, statusReason: e.status_reason,
+        signedName: e.signed_name, signedAt: e.signed_at, signaturePng: e.signature_png, recordHash: e.record_hash, createdBy: e.created_by
+      }));
+      rhData.exams = (await db.prepare('SELECT * FROM exam_records ORDER BY performed_on DESC').all()).results.map(x => ({
+        id: x.id, technician: x.technician, examType: x.exam_type, performedOn: x.performed_on, expiresOn: x.expires_on,
+        fileLink: x.file_link, notes: x.notes, createdBy: x.created_by
+      }));
+    } catch { /* migração v23 ainda não aplicada */ }
+  }
   const mapTicket = t => {
     const messages = byTicket[t.id] || [];
     return {
@@ -571,7 +588,7 @@ async function loadStateBase(env, user) {
       issRate: n.iss_rate, base: n.base, iss: n.iss, net: n.net, items: JSON.parse(n.items_json),
       omieNfseNumber: n.omie_nfse_number || '', omieNfseStatus: n.omie_nfse_status || ''
     })),
-    omie, ai, guides, email, google, techContacts
+    omie, ai, guides, email, google, techContacts, rhData
   };
 }
 
@@ -764,14 +781,30 @@ async function addAgenda(env, user, ticketId, a) {
     const c = await env.DB.prepare('SELECT address FROM clients WHERE company = ?').bind(t.client_company).first();
     address = c ? c.address : '';
   }
-  const id = uid();
-  await env.DB.prepare(
-    `INSERT INTO agenda_items (id, ticket_id, task_type, scheduled_date, scheduled_time, technician, address, status, created_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'Aberta', ?, ?)`
-  ).bind(id, ticketId, v.taskType, v.date, v.time, v.technician, address, user.name, new Date().toISOString()).run();
-  await postMessage(env, ticketId, 'Sistema', `${v.taskType} agendada para ${v.date.split('-').reverse().join('/')} às ${v.time} com ${v.technician} (por ${user.name}).`, {system: true});
-  await syncGoogleCalendar(env, id);
-  return id;
+  // Período de execução: uma visita por dia, de "Data · De" até "Data · Até" (no máximo 31 dias).
+  const dias = diasIntervalo(v.date, a.dateTo);
+  const ids = [];
+  for (const dia of dias) {
+    const id = uid();
+    await env.DB.prepare(
+      `INSERT INTO agenda_items (id, ticket_id, task_type, scheduled_date, scheduled_time, technician, address, status, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'Aberta', ?, ?)`
+    ).bind(id, ticketId, v.taskType, dia, v.time, v.technician, address, user.name, new Date().toISOString()).run();
+    ids.push(id);
+  }
+  const fmt = iso => iso.split('-').reverse().join('/');
+  const quando = dias.length > 1 ? `de ${fmt(dias[0])} a ${fmt(dias[dias.length - 1])}` : `para ${fmt(dias[0])}`;
+  await postMessage(env, ticketId, 'Sistema', `${v.taskType} agendada ${quando} às ${v.time} com ${v.technician} (por ${user.name}).`, {system: true});
+  for (const id of ids) await syncGoogleCalendar(env, id);
+  return ids[0];
+}
+function diasIntervalo(de, ate) {
+  const ini = new Date(de + 'T00:00:00Z');
+  const fim = new Date((ate && ate >= de ? ate : de) + 'T00:00:00Z');
+  const out = [];
+  if (isNaN(ini) || isNaN(fim)) return [de];
+  for (let d = ini; d <= fim && out.length < 31; d = new Date(d.getTime() + 86400000)) out.push(d.toISOString().slice(0, 10));
+  return out.length ? out : [de];
 }
 async function patchAgenda(env, user, id, b) {
   const item = await env.DB.prepare('SELECT * FROM agenda_items WHERE id = ?').bind(id).first();
@@ -889,19 +922,90 @@ function num(v) { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n :
 async function saveAutopag(env, user, ticketId, b) {
   need(user, 'receive');
   const t = await getTicket(env, ticketId);
+  // Período: fixado na programação de execução do chamado (De/Até). Sem programação, usa o que foi informado.
+  const dateFrom = t.scheduled_to ? String(t.scheduled_to).slice(0, 10) : (b.dateFrom ? String(b.dateFrom).slice(0, 10) : '');
+  const dateTo = t.scheduled_to ? String(t.exec_to || t.scheduled_to).slice(0, 10) : (b.dateTo ? String(b.dateTo).slice(0, 10) : '');
   const row = {
-    dateFrom: b.dateFrom ? String(b.dateFrom).slice(0, 10) : '',
-    dateTo: b.dateTo ? String(b.dateTo).slice(0, 10) : '',
+    dateFrom, dateTo,
     km: num(b.km), vehicleRental: num(b.vehicleRental), fuel: num(b.fuel), food: num(b.food),
-    lodging: num(b.lodging), dailyRate: num(b.dailyRate)
+    lodging: num(b.lodging), dailyRate: num(b.dailyRate), roundTrip: b.roundTrip ? 1 : 0
   };
   await env.DB.prepare(
-    `INSERT INTO travel_expenses (ticket_id, date_from, date_to, km, vehicle_rental, fuel, food, lodging, daily_rate, updated_text)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO travel_expenses (ticket_id, date_from, date_to, km, vehicle_rental, fuel, food, lodging, daily_rate, round_trip, updated_text)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(ticket_id) DO UPDATE SET date_from=excluded.date_from, date_to=excluded.date_to, km=excluded.km,
        vehicle_rental=excluded.vehicle_rental, fuel=excluded.fuel, food=excluded.food, lodging=excluded.lodging,
-       daily_rate=excluded.daily_rate, updated_text=excluded.updated_text WHERE closed = 0`
-  ).bind(t.id, row.dateFrom, row.dateTo, row.km, row.vehicleRental, row.fuel, row.food, row.lodging, row.dailyRate, nowText()).run();
+       daily_rate=excluded.daily_rate, round_trip=excluded.round_trip, updated_text=excluded.updated_text WHERE closed = 0`
+  ).bind(t.id, row.dateFrom, row.dateTo, row.km, row.vehicleRental, row.fuel, row.food, row.lodging, row.dailyRate, row.roundTrip, nowText()).run();
+}
+/* ==================== EPIs e exames do técnico (RH) ==================== */
+const DATA_ISO = /^\d{4}-\d{2}-\d{2}$/;
+function isoOrEmpty(v, campo) {
+  const s = String(v || '').slice(0, 10);
+  if (s && !DATA_ISO.test(s)) fail(400, `${campo} inválida.`);
+  return s;
+}
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+async function saveEpiType(env, b) {
+  const name = reqStr(b.name, 'Nome do EPI', 2, 80);
+  const dup = await env.DB.prepare('SELECT id FROM epi_types WHERE LOWER(name) = LOWER(?)').bind(name).first();
+  if (dup) fail(409, 'Já existe um tipo de EPI com esse nome.');
+  await env.DB.prepare('INSERT INTO epi_types (id, name, active) VALUES (?, ?, 1)').bind(uid(), name).run();
+}
+// Entrega de EPI: vinculada ao técnico, com CA, validade e certificado assinado (assinatura + nome + data/hora + hash de integridade).
+async function saveEpiDelivery(env, user, b) {
+  const technician = reqStr(b.technician, 'Técnico', 2, 120);
+  const tipo = reqStr(b.epiType, 'Tipo de EPI', 2, 80);
+  const deliveredOn = isoOrEmpty(b.deliveredOn, 'Data de entrega');
+  if (!deliveredOn) fail(400, 'Informe a data de entrega.');
+  const expiresOn = isoOrEmpty(b.expiresOn, 'Validade');
+  const productLine = optStr(b.productLine, 120, 'Linha do EPI');
+  const caNumber = optStr(b.caNumber, 30, 'CA');
+  const signedName = reqStr(b.signedName, 'Nome de quem assinou', 2, 120);
+  const signature = String(b.signature || '');
+  if (!signature.startsWith('data:image/png;base64,') || signature.length > 300000) fail(400, 'Colete a assinatura do técnico antes de salvar.');
+  const signedAt = nowText();
+  const id = uid();
+  const hash = await sha256Hex([id, technician, tipo, productLine, caNumber, deliveredOn, expiresOn, signedName, signedAt, signature].join('|'));
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO epi_items (id, technician, epi_type, product_line, ca_number, delivered_on, expires_on, status, status_reason,
+        signed_name, signed_at, signature_png, record_hash, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'Entregue', '', ?, ?, ?, ?, ?, ?)`
+    ).bind(id, technician, tipo, productLine, caNumber, deliveredOn, expiresOn, signedName, signedAt, signature, hash, user.name, new Date().toISOString()),
+  ]);
+  // Ao providenciar um novo EPI para substituir um vencido/descartado/perdido, o antigo fica marcado como substituído.
+  const replacesId = String(b.replacesId || '');
+  if (replacesId) {
+    await env.DB.prepare("UPDATE epi_items SET status = 'Substituído', status_reason = ? WHERE id = ? AND id <> ?")
+      .bind(`Substituído pelo EPI entregue em ${deliveredOn}`, replacesId, id).run();
+  }
+}
+async function patchEpiStatus(env, user, id, b) {
+  const item = await env.DB.prepare('SELECT id FROM epi_items WHERE id = ?').bind(id).first();
+  if (!item) fail(404, 'Entrega de EPI não encontrada.');
+  const status = String(b.status || '');
+  if (!['Descartado', 'Perdido', 'Entregue'].includes(status)) fail(400, 'Situação inválida.');
+  const reason = optStr(b.reason, 200, 'Motivo');
+  await env.DB.prepare('UPDATE epi_items SET status = ?, status_reason = ? WHERE id = ?').bind(status, reason, id).run();
+}
+// Exame do técnico: tipo, realização, vencimento e link da cópia.
+async function saveExam(env, user, b) {
+  const technician = reqStr(b.technician, 'Técnico', 2, 120);
+  const examType = reqStr(b.examType, 'Tipo de exame', 2, 120);
+  const performedOn = isoOrEmpty(b.performedOn, 'Data de realização');
+  if (!performedOn) fail(400, 'Informe a data de realização.');
+  const expiresOn = isoOrEmpty(b.expiresOn, 'Vencimento');
+  const fileLink = optStr(b.fileLink, 500, 'Link da cópia');
+  if (fileLink && !/^https?:\/\//i.test(fileLink)) fail(400, 'O link da cópia precisa começar com http:// ou https://');
+  const notes = optStr(b.notes, 500, 'Observação');
+  await env.DB.prepare(
+    `INSERT INTO exam_records (id, technician, exam_type, performed_on, expires_on, file_link, notes, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(uid(), technician, examType, performedOn, expiresOn, fileLink, notes, user.name, new Date().toISOString()).run();
 }
 // EPIs e exames do chamado: registro rápido no próprio chamado, com aviso para quem tem a tela de RH.
 async function saveTicketSafety(env, user, ticketId, b) {
@@ -925,7 +1029,7 @@ async function saveTicketSafety(env, user, ticketId, b) {
   } catch { /* migração v7 ainda não aplicada: sem perfis, ninguém tem a tela de RH ainda */ }
   if (rhUsers.length) {
     await notifyUsers(env, rhUsers.map(r => r.id), `EPIs e exames · Chamado #${t.id}`,
-      `${t.client_company} · atualizado em ${nowText()}`, '#/rh-seguranca', `safety:${t.id}:${Date.now()}`);
+      `${t.client_company} · atualizado em ${nowText()}`, '#/rh', `safety:${t.id}:${Date.now()}`);
   }
 }
 async function deleteTicket(env, id) {
@@ -960,8 +1064,8 @@ async function submitReport(env, user, ticketId, b) {
   if (active) fail(409, 'Já existe um relatório aguardando revisão ou aprovado.');
   if (!TEMPLATE_NAMES[b.template]) fail(400, 'Selecione o tipo de relatório.');
   const tpl = await loadTemplate(env, b.template);
-  const svc = await env.DB.prepare('SELECT * FROM services WHERE id = ? AND active = 1').bind(String(b.service || '')).first();
-  if (!svc) fail(400, 'Selecione um tipo de serviço ativo.');
+  // Tipo de serviço (código fiscal) não é mais escolhido ao escrever o relatório: é definido na validação, que gera a NF-e.
+  const svc = null;
   // Itens extras ("+ Mais"): texto livre ou anexo, incluídos só neste relatório.
   const extras = Array.isArray(b.extras) ? b.extras.slice(0, 5) : [];
   const extraFields = [], extraValues = {};
@@ -981,7 +1085,7 @@ async function submitReport(env, user, ticketId, b) {
       `INSERT INTO closing_reports (id, ticket_id, ticket_category, author_id, author_name, template_id, template_name,
         service_id, service_name, service_code, fields_json, values_json, status, submitted_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
-    ).bind(reportId, ticketId, t.category, user.id, user.name, b.template, tpl.name, svc.id, svc.name, svc.code,
+    ).bind(reportId, ticketId, t.category, user.id, user.name, b.template, tpl.name, '', '', '',
       JSON.stringify(fields), JSON.stringify(values), new Date().toISOString()).run();
   } catch (e) {
     if (String(e.message).includes('UNIQUE')) fail(409, 'Já existe um relatório aguardando revisão ou aprovado.');
@@ -1027,6 +1131,14 @@ async function reviewReport(env, user, reportId, b) {
   const approve = b.approve === true;
   const feedback = optStr(b.feedback, 2000, 'Observação');
   const now = new Date().toISOString();
+  // Na validação o revisor escolhe o tipo de serviço (código fiscal) usado na NF-e.
+  if (approve && !r.service_name) {
+    const svc = await env.DB.prepare('SELECT * FROM services WHERE id = ? AND active = 1').bind(String(b.service || '')).first();
+    if (!svc) fail(400, 'Selecione o tipo de serviço para gerar a NF-e.');
+    await env.DB.prepare('UPDATE closing_reports SET service_id = ?, service_name = ?, service_code = ? WHERE id = ? AND status = ?')
+      .bind(svc.id, svc.name, svc.code, reportId, 'pending').run();
+    Object.assign(r, {service_id: svc.id, service_name: svc.name, service_code: svc.code});
+  }
   const update = env.DB.prepare(
     "UPDATE closing_reports SET status = ?, reviewer_id = ?, reviewer_name = ?, reviewed_at = ?, feedback = ? WHERE id = ? AND status = 'pending'"
   ).bind(approve ? 'approved' : 'returned', user.id, user.name, now, feedback, reportId);
@@ -1876,6 +1988,10 @@ async function route(req, env, url) {
   if (seg[0] === 'ticket-fields' && !seg[1] && method === 'POST') { need(user, 'configure'); await addTicketField(env, b); return ok(201); }
   if (seg[0] === 'ticket-fields' && seg[1] && method === 'PATCH') { need(user, 'configure'); await patchTicketFieldOptions(env, seg[1], b); return ok(); }
   if (seg[0] === 'ticket-fields' && seg[1] && method === 'DELETE') { need(user, 'configure'); await deleteTicketField(env, seg[1]); return ok(); }
+  if (seg[0] === 'epi-types' && !seg[1] && method === 'POST') { needScreen(user, ['rh']); await saveEpiType(env, b); return ok(); }
+  if (seg[0] === 'epis' && !seg[1] && method === 'POST') { needScreen(user, ['rh']); await saveEpiDelivery(env, user, b); return ok(); }
+  if (seg[0] === 'epis' && seg[1] && method === 'PATCH') { needScreen(user, ['rh']); await patchEpiStatus(env, user, seg[1], b); return ok(); }
+  if (seg[0] === 'exams' && !seg[1] && method === 'POST') { needScreen(user, ['rh']); await saveExam(env, user, b); return ok(); }
   if (seg[0] === 'google' && !seg[1] && method === 'PUT') { need(user, 'configure'); await saveGoogleConfig(env, b); return ok(); }
   if (seg[0] === 'google' && seg[1] === 'auth-url' && method === 'GET') { need(user, 'configure'); return json({url: await googleAuthUrl(env, url)}); }
   if (seg[0] === 'google' && seg[1] === 'disconnect' && method === 'POST') { need(user, 'configure'); await disconnectGoogle(env); return ok(); }
