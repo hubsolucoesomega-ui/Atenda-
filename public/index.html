@@ -1209,12 +1209,22 @@ function googleAgendaUrl(a, t) {
   });
   return 'https://calendar.google.com/calendar/render?' + params.toString();
 }
+/* Botões de contato do técnico da visita: WhatsApp (telefone do colaborador) e e-mail (cadastro do usuário). */
+function techContactHtml(a, t) {
+  const c = (S.techContacts || {})[a.technician] || {};
+  const digits = String(c.phone || '').replace(/\D/g, '');
+  const msg = `Olá, ${a.technician}! Visita agendada: ${a.taskType} · Chamado #${t.id} (${t.client}) em ${fmtDate(a.date)} às ${a.time}. Endereço: ${a.address || 'endereço do cliente'}.`;
+  const wa = digits ? `<a class="btn sm" target="_blank" rel="noopener" href="${h(`https://wa.me/${digits.length === 10 || digits.length === 11 ? '55' + digits : digits}?text=${encodeURIComponent(msg)}`)}">${ic('check')} WhatsApp do técnico</a>` : '<span class="muted" style="font-size:12.5px">Cadastre o telefone do técnico no colaborador.</span>';
+  const mail = c.email ? `<a class="btn sm" href="${h(`mailto:${c.email}?subject=${encodeURIComponent(`Visita agendada · Chamado #${t.id}`)}&body=${encodeURIComponent(msg)}`)}">E-mail ao técnico</a>` : '';
+  return `<div class="actions" style="margin-top:6px;gap:6px;flex-wrap:wrap">${wa}${mail}</div>`;
+}
 function agendaTicketHtml(t) {
   const items = S.agenda.filter(a => a.ticketId === t.id);
   return `<div class="card"><h2>Agenda deste chamado</h2>
     ${items.length ? items.map(a => `<div class="cardk" style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;align-items:center">
       <div><strong>${fmtDate(a.date)} · ${h(a.time)} · ${h(a.taskType)}</strong><div class="muted">${h(a.technician)} · ${h(a.address || 'Sem endereço')}</div>
-        <a class="btn sm" style="margin-top:6px" target="_blank" rel="noopener" href="${h(googleAgendaUrl(a, t))}">Adicionar ao Google Agenda</a></div>
+        <a class="btn sm" style="margin-top:6px" target="_blank" rel="noopener" href="${h(googleAgendaUrl(a, t))}">Adicionar ao Google Agenda</a>
+        ${techContactHtml(a, t)}</div>
       <select data-change="agendaStatus" data-id="${h(a.id)}" aria-label="Status do agendamento" ${can('receive') ? '' : 'disabled'}>${selectOpts(AGENDA_STATUS, a.status)}</select></div>`).join('') : '<div class="muted">Nenhuma visita agendada.</div>'}
     ${can('receive') && !t.archived && t.status !== 'Resolvido' ? `<h3>Agendar visita</h3><form class="stack" data-form="agenda" data-id="${t.id}">${agendaFieldsHtml('a_')}<div class="actions"><button class="btn primary" type="submit">Agendar</button></div></form>` : ''}
   </div>`;

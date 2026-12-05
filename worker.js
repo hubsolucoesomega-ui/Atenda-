@@ -469,6 +469,16 @@ async function loadStateBase(env, user) {
     const g = await db.prepare('SELECT * FROM google_config WHERE id = 1').first();
     if (g) google = {configured: !!(g.client_id && g.client_secret), enabled: !!g.enabled, clientId: g.client_id || '', calendarId: g.calendar_id || 'primary', lastSync: g.last_sync_text || ''};
   } catch { /* migração v22 ainda não aplicada */ }
+  // Contato do técnico: e-mail vem do usuário; telefone vem do colaborador vinculado ao usuário (ou de mesmo nome).
+  const techContacts = {};
+  for (const u of users) techContacts[u.name] = {email: u.email || '', phone: ''};
+  try {
+    for (const e of (await db.prepare('SELECT name, email, phone, user_id FROM employees WHERE active = 1').all()).results) {
+      const u = users.find(x => x.id === e.user_id) || users.find(x => x.name === e.name);
+      if (!u) continue;
+      techContacts[u.name] = {email: techContacts[u.name].email || e.email || '', phone: e.phone || ''};
+    }
+  } catch { /* migração v6 ainda não aplicada */ }
   const byTicket = {};
   for (const m of msgs) (byTicket[m.ticket_id] ||= []).push({id: m.id, author: m.author, body: m.body, time: m.time_text, internal: !!m.internal, system: !!m.system});
   const sla = {};
@@ -561,7 +571,7 @@ async function loadStateBase(env, user) {
       issRate: n.iss_rate, base: n.base, iss: n.iss, net: n.net, items: JSON.parse(n.items_json),
       omieNfseNumber: n.omie_nfse_number || '', omieNfseStatus: n.omie_nfse_status || ''
     })),
-    omie, ai, guides, email, google
+    omie, ai, guides, email, google, techContacts
   };
 }
 
@@ -1614,15 +1624,19 @@ async function syncGoogleCalendar(env, agendaId) {
     const [hh, mi] = a.scheduled_time.split(':').map(Number);
     const startIso = new Date(Date.UTC(y, mo - 1, d, hh, mi)).toISOString();
     const endIso = new Date(Date.UTC(y, mo - 1, d, hh + 1, mi)).toISOString();
+    // E-mail do técnico (cadastro do usuário) entra como convidado: ele recebe o convite no Google.
+    const tech = await env.DB.prepare('SELECT email FROM users WHERE name = ? AND active = 1').bind(a.technician).first();
     const event = {
       summary: `${a.task_type} · Chamado #${a.ticket_id}${a.status === 'Cancelada' ? ' [CANCELADA]' : ''}`,
       description: `${t ? t.title : ''} — ${t ? t.client_company : ''} · Técnico: ${a.technician} · Status: ${a.status}`,
       location: a.address || '',
       start: {dateTime: startIso, timeZone: 'America/Sao_Paulo'},
-      end: {dateTime: endIso, timeZone: 'America/Sao_Paulo'}
+      end: {dateTime: endIso, timeZone: 'America/Sao_Paulo'},
+      attendees: tech && tech.email ? [{email: tech.email}] : []
     };
     const base = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(auth.calendarId)}/events`;
-    const res = await fetch(a.google_event_id ? `${base}/${a.google_event_id}` : base, {
+    const url = (a.google_event_id ? `${base}/${a.google_event_id}` : base) + '?sendUpdates=all';
+    const res = await fetch(url, {
       method: a.google_event_id ? 'PATCH' : 'POST',
       headers: {'content-type': 'application/json', authorization: `Bearer ${auth.accessToken}`},
       body: JSON.stringify(event)
@@ -1879,7 +1893,8 @@ export default {
     } catch (err) {
       if (err instanceof HttpError) return json({error: err.message}, err.status);
       console.error(err);
-      return json({error: 'Erro interno. Tente novamente.'}, 500);
+      // Diagnóstico temporário: mostra a mensagem real do erro no aviso da tela.
+      return json({error: `Erro interno: ${(err && err.message) || String(err)}`}, 500);
     }
   }
 };
