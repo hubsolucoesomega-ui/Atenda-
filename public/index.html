@@ -817,7 +817,7 @@ function novoView() {
         <label>Tipo de chamado<select name="category" required data-change="guideTip"><option value="">Selecione</option>${selectOpts(CATEGORIES)}</select></label>
         <label>Setor<select name="sector" required data-change="sectorPick"><option value="">Selecione</option>${S.sectors.filter(s => s.active).map(s => `<option value="${h(s.id)}">${h(s.name)}</option>`).join('')}</select></label>
         <input type="hidden" name="priority" value="Normal">
-        ${tela('chamados') ? `<label>Responsável<select name="agent">${selectOpts(agents(), '', 'Não atribuído')}</select></label>` : ''}</div>
+        ${tela('chamados') ? `<label>Responsável<select name="agent" data-change="visitAgent">${selectOpts(agents(), '', 'Não atribuído')}</select></label>` : ''}</div>
         <div id="guide-tip"></div>
         ${outros.length ? `<fieldset class="plain" style="margin-top:12px"><legend class="sr">Informações adicionais</legend><div class="grid2 optbox">${fieldsHtml(outros, 't_')}</div></fieldset>` : ''}
         <div id="sched-fields" class="grid2" style="margin-top:12px">
@@ -998,7 +998,7 @@ function whatsappHtml(t) {
   if (!digits) return '<p class="muted" style="margin-top:12px">Cadastre o telefone do cliente para enviar aviso pelo WhatsApp.</p>';
   const num = digits.length === 10 || digits.length === 11 ? '55' + digits : digits;
   const visita = S.agenda.find(a => a.ticketId === t.id);
-  const extra = visita ? ` Visita agendada para ${fmtDate(visita.date)} às ${visita.time}. Adicione ao seu calendário: ${googleAgendaUrl(visita, t)}` : '';
+  const extra = visita ? ` Visita agendada ${visita.dateTo && visita.dateTo > visita.date ? `de ${fmtDate(visita.date)} a ${fmtDate(visita.dateTo)}, a partir das ${visita.time}` : `para ${fmtDate(visita.date)} às ${visita.time}`}. Adicione ao seu calendário: ${googleAgendaUrl(visita, t)}` : '';
   const msg = `Olá, ${c.name || ''}! Seu chamado #${t.id} (“${t.title}”) foi aberto com sucesso. Em breve nossa equipe dará continuidade.${extra} ATENDA`;
   return `<div class="actions" style="margin-top:12px"><a class="btn" target="_blank" rel="noopener" href="${h(`https://wa.me/${num}?text=${encodeURIComponent(msg)}`)}">Enviar aviso pelo WhatsApp</a></div>`;
 }
@@ -1188,13 +1188,14 @@ function visitHintHtml(abertura, execucao) {
   const f = iso => iso ? fmtDate(iso) : '—';
   return `Abertura: <strong>${f(abertura)}</strong> · Execução: <strong>${f(execucao)}</strong>`;
 }
-function agendaFieldsHtml(p) {
+function agendaFieldsHtml(p, tec) {
+  const dono = agents().includes(tec) ? tec : S.me.name;
   return `<div class="grid2">
     <label>Tipo de tarefa<select name="${p}type">${selectOpts(AGENDA_TYPES, AGENDA_TYPES[0])}</select></label>
     <label>Data · De<input type="date" name="${p}date" value="${todayIso()}" data-change="visitTouched"></label>
     <label>Data · Até<input type="date" name="${p}dateTo" value="${todayIso()}" data-change="visitTouched"></label>
     <label>Hora<input type="time" name="${p}time" value="09:00"></label>
-    <label>Técnico<select name="${p}technician">${selectOpts(agents(), S.me.name, 'Selecione')}</select></label>
+    <label>Técnico<select name="${p}technician" data-change="visitTouched">${selectOpts(agents(), dono, 'Selecione')}</select></label>
     <label style="grid-column:1/-1">Endereço (em branco usa o endereço do cliente)<input name="${p}address" maxlength="255" placeholder="Rua, número, bairro, cidade"></label>
   </div>`;
 }
@@ -1207,21 +1208,25 @@ function googleAgendaUrl(a, t) {
   const [y, mo, d] = a.date.split('-').map(Number);
   const [hh, mi] = a.time.split(':').map(Number);
   const fmt = dt => dt.toISOString().slice(0, 16).replace(/[-:]/g, '') + '00';
+  const multi = a.dateTo && a.dateTo > a.date;
+  const dia = iso => iso.replace(/-/g, '');
+  const fimDia = multi ? dia(new Date(new Date(a.dateTo + 'T00:00:00Z').getTime() + 86400000).toISOString().slice(0, 10)) : '';
   const params = new URLSearchParams({
     action: 'TEMPLATE',
     text: `${a.taskType} · Chamado #${t.id}`,
-    dates: `${fmt(new Date(Date.UTC(y, mo - 1, d, hh, mi)))}/${fmt(new Date(Date.UTC(y, mo - 1, d, hh + 1, mi)))}`,
-    details: `${t.title} — ${t.client}`,
+    dates: multi ? `${dia(a.date)}/${fimDia}` : `${fmt(new Date(Date.UTC(y, mo - 1, d, hh, mi)))}/${fmt(new Date(Date.UTC(y, mo - 1, d, hh + 1, mi)))}`,
+    details: `${t.title} — ${t.client}${multi ? ` · Período: ${fmtDate(a.date)} a ${fmtDate(a.dateTo)} · Horário: ${a.time}` : ''}`,
     location: a.address || '',
     ctz: 'America/Sao_Paulo'
   });
   return 'https://calendar.google.com/calendar/render?' + params.toString();
 }
 /* Botões de contato do técnico da visita: WhatsApp (telefone do colaborador) e e-mail (cadastro do usuário). */
+function visitaQuando(a) { return a.dateTo && a.dateTo > a.date ? `${fmtDate(a.date)} a ${fmtDate(a.dateTo)}` : fmtDate(a.date); }
 function techContactHtml(a, t) {
   const c = (S.techContacts || {})[a.technician] || {};
   const digits = String(c.phone || '').replace(/\D/g, '');
-  const msg = `Olá, ${a.technician}! Visita agendada: ${a.taskType} · Chamado #${t.id} (${t.client}) em ${fmtDate(a.date)} às ${a.time}. Endereço: ${a.address || 'endereço do cliente'}.`;
+  const msg = `Olá, ${a.technician}! Visita agendada: ${a.taskType} · Chamado #${t.id} (${t.client}) ${a.dateTo && a.dateTo > a.date ? `de ${fmtDate(a.date)} a ${fmtDate(a.dateTo)}, a partir das ${a.time}` : `em ${fmtDate(a.date)} às ${a.time}`}. Endereço: ${a.address || 'endereço do cliente'}.`;
   const wa = digits ? `<a class="btn sm" target="_blank" rel="noopener" href="${h(`https://wa.me/${digits.length === 10 || digits.length === 11 ? '55' + digits : digits}?text=${encodeURIComponent(msg)}`)}">${ic('check')} WhatsApp do técnico</a>` : '<span class="muted" style="font-size:12.5px">Cadastre o telefone do técnico no colaborador.</span>';
   const mail = c.email ? `<a class="btn sm" href="${h(`mailto:${c.email}?subject=${encodeURIComponent(`Visita agendada · Chamado #${t.id}`)}&body=${encodeURIComponent(msg)}`)}">E-mail ao técnico</a>` : '';
   return `<div class="actions" style="margin-top:6px;gap:6px;flex-wrap:wrap">${wa}${mail}</div>`;
@@ -1230,11 +1235,11 @@ function agendaTicketHtml(t) {
   const items = S.agenda.filter(a => a.ticketId === t.id);
   return `<div class="card"><h2>Agenda deste chamado</h2>
     ${items.length ? items.map(a => `<div class="cardk" style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;align-items:center">
-      <div><strong>${fmtDate(a.date)} · ${h(a.time)} · ${h(a.taskType)}</strong><div class="muted">${h(a.technician)} · ${h(a.address || 'Sem endereço')}</div>
+      <div><strong>${visitaQuando(a)} · ${h(a.time)} · ${h(a.taskType)}</strong><div class="muted">${h(a.technician)} · ${h(a.address || 'Sem endereço')}</div>
         <a class="btn sm" style="margin-top:6px" target="_blank" rel="noopener" href="${h(googleAgendaUrl(a, t))}">Adicionar ao Google Agenda</a>
         ${techContactHtml(a, t)}</div>
       <select data-change="agendaStatus" data-id="${h(a.id)}" aria-label="Status do agendamento" ${can('receive') ? '' : 'disabled'}>${selectOpts(AGENDA_STATUS, a.status)}</select></div>`).join('') : '<div class="muted">Nenhuma visita agendada.</div>'}
-    ${can('receive') && !t.archived && t.status !== 'Resolvido' ? `<h3>Agendar visita</h3><form class="stack" data-form="agenda" data-id="${t.id}">${agendaFieldsHtml('a_')}<div class="actions"><button class="btn primary" type="submit">Agendar</button></div></form>` : ''}
+    ${can('receive') && !t.archived && t.status !== 'Resolvido' ? `<h3>Agendar visita</h3><form class="stack" data-form="agenda" data-id="${t.id}">${agendaFieldsHtml('a_', t.agent)}<div class="actions"><button class="btn primary" type="submit">Agendar</button></div></form>` : ''}
   </div>`;
 }
 function agendaView() {
@@ -1252,13 +1257,16 @@ function agendaView() {
       <button class="btn" data-act="agNav" data-v="0">Hoje</button></div></div></div>`;
   const legend = `<div class="actions" style="margin:-4px 0 12px">${Object.keys(AG_STATUS_CLASS).map(s => `<span class="ev ${AG_STATUS_CLASS[s]}" style="display:inline-block">${s}</span>`).join('')}</div>`;
   if (AG.mode === 'lista') {
-    const monthItems = items.filter(a => a.date.startsWith(AG.ym)).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+    const monthItems = items.filter(a => a.date.startsWith(AG.ym) || (a.dateTo && a.date <= `${AG.ym}-31` && a.dateTo >= `${AG.ym}-01`)).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
     return head + bar + legend + `<div class="card">${monthItems.length ? `<div class="table-scroll"><table><thead><tr><th>Data</th><th>Hora</th><th>Cliente</th><th>Chamado</th><th>Tipo de tarefa</th><th>Técnico</th><th>Endereço</th><th>Status</th></tr></thead><tbody>
-      ${monthItems.map(a => `<tr class="link" data-go="#/chamados/${a.ticketId}"><td>${fmtDate(a.date)}</td><td>${h(a.time)}</td><td>${h(a.client)}</td><td>#${a.ticketId}</td><td>${h(a.taskType)}</td><td>${h(a.technician)}</td><td>${h(a.address)}</td><td><span class="ev ${AG_STATUS_CLASS[a.status]}">${h(a.status)}</span></td></tr>`).join('')}
+      ${monthItems.map(a => `<tr class="link" data-go="#/chamados/${a.ticketId}"><td>${visitaQuando(a)}</td><td>${h(a.time)}</td><td>${h(a.client)}</td><td>#${a.ticketId}</td><td>${h(a.taskType)}</td><td>${h(a.technician)}</td><td>${h(a.address)}</td><td><span class="ev ${AG_STATUS_CLASS[a.status]}">${h(a.status)}</span></td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">Nenhuma visita neste mês.</div>'}</div>`;
   }
   const byDay = {};
-  items.forEach(a => { (byDay[a.date] ||= []).push(a); });
+  items.forEach(a => {
+    const fim = a.dateTo && a.dateTo > a.date ? a.dateTo : a.date;
+    for (let dt = new Date(a.date + 'T00:00:00Z'), n = 0; dt.toISOString().slice(0, 10) <= fim && n < 62; dt = new Date(dt.getTime() + 86400000), n++) (byDay[dt.toISOString().slice(0, 10)] ||= []).push(a);
+  });
   const lead = new Date(y, m - 1, 1).getDay(), days = new Date(y, m, 0).getDate();
   const cells = [];
   for (let i = 0; i < lead; i++) cells.push('<div class="day off"></div>');
@@ -1316,12 +1324,14 @@ function reviewPanel(r) {
     <div class="actions" style="justify-content:space-between"><h2>Relatório do chamado #${r.ticketId}</h2><div class="actions">
       <button class="btn sm no-print" data-act="exportReportXlsx" data-id="${h(r.id)}">${ic('download')} Excel</button>
       <button class="btn sm no-print" data-act="exportReportPdf" data-id="${h(r.id)}">${ic('download')} PDF</button>
+      ${r.status === 'approved' && can('review') ? `<button class="btn sm primary no-print" data-act="emailReport" data-id="${h(r.id)}">${ic('check')} Enviar por e-mail</button>` : ''}
       ${can('configure') && r.status !== 'approved' ? `<button class="btn sm" data-act="excluirRelatorio" data-id="${h(r.id)}">${ic('trash')} Excluir relatório</button>` : ''}<button class="btn sm" data-act="closeReview">Fechar</button></div></div>
     <p class="muted">${h(r.authorName)} · ${h(r.templateName)}${r.serviceName ? ` · ${h(r.serviceCode)} ${h(r.serviceName)}` : ''} · tipo de chamado: ${h(r.ticketCategory)}</p>
     ${r.status === 'pending' ? (issues.length ? `<div class="issues"><strong>Pendências para gerar NF-e:</strong><ul>${issues.map(i => `<li>${h(i)}</li>`).join('')}</ul></div>` : '<div class="notice">Pronto para gerar NF-e demonstrativa.</div>') : ''}
     <dl class="dl report-lines">${r.fields.map(f => `<div><dt>${h(f.label)}</dt><dd>${valueHtml(f, r.values[f.id])}</dd></div>`).join('')}</dl>
     ${contextoHtml(r)}
     ${r.feedback ? `<div class="notice">${h(r.feedback)}</div>` : ''}
+    ${r.status === 'pending' ? `<p class="muted">Ao validar, o relatório é enviado automaticamente para o e-mail do cliente${S.email && S.email.fromName ? `, saindo como ${h(S.email.fromName)}` : ''}.</p>` : ''}
     ${r.status !== 'pending' ? '' : ok ? `<form class="stack" data-form="review" data-id="${r.id}">
         <label>Observação da revisão<textarea name="feedback" maxlength="2000"></textarea></label>
         ${r.serviceName ? '' : `<label style="margin-bottom:10px">Tipo de serviço (para a NF-e) · escolhido na validação<select name="service"><option value="">Selecione</option>${S.services.filter(s => s.active).map(s => `<option value="${h(s.id)}">${h(s.code)} · ${h(s.name)}</option>`).join('')}</select></label>`}
@@ -1582,12 +1592,13 @@ function integracoesTabHtml(c) {
     ${googleConfigHtml(c)}`;
 }
 function emailConfigHtml(c) {
-  const e = S.email || {configured: false, enabled: false, fromEmail: '', lastTest: ''};
+  const e = S.email || {configured: false, enabled: false, fromEmail: '', fromName: '', lastTest: ''};
   return `<div class="card"><h2>E-mail ao cliente</h2>
     <p class="muted" style="margin-top:0">Assim que um relatório de encerramento é validado, o ATENDA envia o relatório por e-mail ao cliente (se ele tiver e-mail cadastrado). Usa a Resend — crie uma conta grátis em resend.com e verifique um domínio remetente.</p>
     <p>Status: <strong>${e.configured ? (e.enabled ? 'Ativo' : 'Configurado (desativado)') : 'Não configurado'}</strong>${e.lastTest ? ` · ${h(e.lastTest)}` : ''}</p>
     ${c ? `<form class="grid2" data-form="emailConfig">
-      <label>E-mail remetente<input name="fromEmail" value="${h(e.fromEmail)}" placeholder="atendimento@seudominio.com.br" required></label>
+      <label>Nome do remetente<input name="fromName" value="${h(e.fromName || 'Balança Omega')}" maxlength="80" placeholder="Balança Omega"></label>
+      <label>E-mail remetente<input name="fromEmail" value="${h(e.fromEmail)}" placeholder="atendimento@balancaomega.com.br" required></label>
       <label>Chave de API (Resend)<input name="apiKey" type="password" placeholder="${e.configured ? 'Deixe em branco para manter a atual' : 're_...'}" ${e.configured ? '' : 'required'}></label>
       <label class="inline" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="enabled" ${e.enabled ? 'checked' : ''} style="width:auto"> Envio ativo</label>
       <button class="btn primary" type="submit">Salvar</button>
@@ -2075,7 +2086,10 @@ const FORMS = {
     const d = Object.fromEntries(new FormData(f));
     const payload = {title: d.title, client: d.client, category: d.category, sector: d.sector, priority: d.priority, description: d.description, unitId: d.unitId || '', equipmentId: d.equipmentId || '', scheduledFrom: d.scheduledFrom || '', scheduledTo: d.scheduledTo || '', execTo: d.execTo || ''};
     payload.custom = collectFields(f, S.ticketFields, 't_');
-    if (f.elements.visit.checked) payload.visit = agendaPayload(f, 'a_');
+    if (f.elements.visit.checked) {
+      payload.visit = agendaPayload(f, 'a_');
+      if (d.agent && f.elements.a_technician.dataset.touched !== '1') payload.visit.technician = d.agent;
+    }
     const r = await api('POST', '/api/tickets', payload);
     location.hash = `#/chamados/${r.id}`;
     // Responsável: usa a mesma rota da troca de responsável no chamado.
@@ -2210,7 +2224,7 @@ const FORMS = {
   },
   async emailConfig(f) {
     const d = Object.fromEntries(new FormData(f));
-    await api('PUT', '/api/email', {apiKey: d.apiKey || '__manter__', fromEmail: d.fromEmail, enabled: !!f.elements.enabled.checked});
+    await api('PUT', '/api/email', {apiKey: d.apiKey || '__manter__', fromEmail: d.fromEmail, fromName: d.fromName, enabled: !!f.elements.enabled.checked});
     return 'Configuração de e-mail salva.';
   },
   async googleConfig(f) {
@@ -2285,6 +2299,11 @@ const CHANGES = {
     const hint = $('#visit-hint'); if (hint) hint.innerHTML = visitHintHtml(abertura, execucao);
   },
   visitTouched(el) { el.dataset.touched = '1'; },
+  // O técnico da visita é sempre o responsável escolhido no chamado (enquanto não for trocado à mão).
+  visitAgent(el) {
+    const tec = el.form && el.form.elements.a_technician;
+    if (tec && tec.dataset.touched !== '1' && el.value) tec.value = el.value;
+  },
   prioPick(el) { const box = $('#sla-info'); if (box) box.innerHTML = slaInfoHtml(el.value); },
   sectorPick(el) {
     const s = S.sectors.find(x => x.id === el.value);
@@ -2430,6 +2449,15 @@ const ACTS = {
     return act(() => api('POST', '/api/ai/analyze-tickets', {}).then(r => {
       openModal('Análise de chamados recorrentes (IA)', `<p style="white-space:pre-wrap">${h(r.text)}</p>`, true);
     }), el);
+  },
+  emailReport(el) {
+    const r = S.reports.find(x => x.id === el.dataset.id);
+    if (!r) return;
+    const t = S.tickets.find(x => x.id === r.ticketId);
+    const c = t ? S.clients.find(x => x.company === t.client) : null;
+    const to = window.prompt('Enviar o relatório para qual e-mail?', (c && c.email) || '');
+    if (to === null) return;
+    return act(() => api('POST', `/api/reports/${encodeURIComponent(r.id)}/email`, {to: to.trim()}).then(x => x.message), el);
   },
   exportReportXlsx(el) {
     if (typeof XLSX === 'undefined') { toast('Ainda carregando a exportação, tente de novo em instantes.', true); return; }

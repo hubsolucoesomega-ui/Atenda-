@@ -294,6 +294,7 @@ CREATE TABLE IF NOT EXISTS email_config (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   api_key TEXT NOT NULL DEFAULT '',
   from_email TEXT NOT NULL DEFAULT '',
+  from_name TEXT NOT NULL DEFAULT 'Balança Omega',
   enabled INTEGER NOT NULL DEFAULT 0,
   last_test_text TEXT NOT NULL DEFAULT ''
 );
@@ -366,6 +367,7 @@ CREATE TABLE IF NOT EXISTS agenda_items (
   ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
   task_type TEXT NOT NULL CHECK (task_type IN ('Manutenção Preventiva','Manutenção Corretiva','Instalação','Visita técnica')),
   scheduled_date TEXT NOT NULL,
+  scheduled_to TEXT NOT NULL DEFAULT '',
   scheduled_time TEXT NOT NULL,
   technician TEXT NOT NULL,
   address TEXT NOT NULL DEFAULT '',

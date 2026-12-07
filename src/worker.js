@@ -459,10 +459,10 @@ async function loadStateBase(env, user) {
     }));
   } catch { /* migração v20 ainda não aplicada */ }
   // E-mail ao cliente (tabela criada na migração v21): envia o relatório validado por e-mail.
-  let email = {configured: false, enabled: false, fromEmail: '', lastTest: ''};
+  let email = {configured: false, enabled: false, fromEmail: '', fromName: '', lastTest: ''};
   try {
     const e = await db.prepare('SELECT * FROM email_config WHERE id = 1').first();
-    if (e) email = {configured: !!(e.api_key && e.from_email), enabled: !!e.enabled, fromEmail: e.from_email || '', lastTest: e.last_test_text || ''};
+    if (e) email = {configured: !!(e.api_key && e.from_email), enabled: !!e.enabled, fromEmail: e.from_email || '', fromName: e.from_name || '', lastTest: e.last_test_text || ''};
   } catch { /* migração v21 ainda não aplicada */ }
   // Google Agenda automática (tabela criada na migração v22): sincronização por OAuth.
   let google = {configured: false, enabled: false, clientId: '', calendarId: 'primary', lastSync: ''};
@@ -567,7 +567,7 @@ async function loadStateBase(env, user) {
     agenda: agenda.map(a => ({
       id: a.id, ticketId: a.ticket_id, ticketTitle: a.ticket_title, client: a.client_company, priority: a.ticket_priority,
       taskType: a.task_type, date: a.scheduled_date, time: a.scheduled_time, technician: a.technician,
-      address: a.address, status: a.status, createdBy: a.created_by
+      address: a.address, status: a.status, createdBy: a.created_by, dateTo: a.scheduled_to || ''
     })),
     tasks: tasks.map(mapTask),
     archivedTasks: archivedTasks.map(mapTask),
@@ -781,22 +781,19 @@ async function addAgenda(env, user, ticketId, a) {
     const c = await env.DB.prepare('SELECT address FROM clients WHERE company = ?').bind(t.client_company).first();
     address = c ? c.address : '';
   }
-  // Período de execução: uma visita por dia, de "Data · De" até "Data · Até" (no máximo 31 dias).
+  // Período de execução: UMA visita só (um evento no Google Agenda), de "Data · De" até "Data · Até" (no máximo 31 dias).
   const dias = diasIntervalo(v.date, a.dateTo);
-  const ids = [];
-  for (const dia of dias) {
-    const id = uid();
-    await env.DB.prepare(
-      `INSERT INTO agenda_items (id, ticket_id, task_type, scheduled_date, scheduled_time, technician, address, status, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'Aberta', ?, ?)`
-    ).bind(id, ticketId, v.taskType, dia, v.time, v.technician, address, user.name, new Date().toISOString()).run();
-    ids.push(id);
-  }
+  const dateTo = dias.length > 1 ? dias[dias.length - 1] : '';
+  const id = uid();
+  await env.DB.prepare(
+    `INSERT INTO agenda_items (id, ticket_id, task_type, scheduled_date, scheduled_to, scheduled_time, technician, address, status, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Aberta', ?, ?)`
+  ).bind(id, ticketId, v.taskType, v.date, dateTo, v.time, v.technician, address, user.name, new Date().toISOString()).run();
   const fmt = iso => iso.split('-').reverse().join('/');
-  const quando = dias.length > 1 ? `de ${fmt(dias[0])} a ${fmt(dias[dias.length - 1])}` : `para ${fmt(dias[0])}`;
+  const quando = dateTo ? `de ${fmt(v.date)} a ${fmt(dateTo)}` : `para ${fmt(v.date)}`;
   await postMessage(env, ticketId, 'Sistema', `${v.taskType} agendada ${quando} às ${v.time} com ${v.technician} (por ${user.name}).`, {system: true});
-  for (const id of ids) await syncGoogleCalendar(env, id);
-  return ids[0];
+  await syncGoogleCalendar(env, id);
+  return id;
 }
 function diasIntervalo(de, ate) {
   const ini = new Date(de + 'T00:00:00Z');
@@ -882,6 +879,14 @@ async function patchTicket(env, user, id, b) {
     }
     await env.DB.prepare("UPDATE tickets SET agent = ?, updated_text = 'Agora' WHERE id = ?").bind(agent, id).run();
     await postMessage(env, id, 'Sistema', `Responsável alterado para ${agent} por ${user.name}.`, {system: true});
+    // As visitas ainda abertas passam a ser do novo responsável (e o evento no Google Agenda é atualizado).
+    if (agent !== 'Não atribuído') {
+      const abertas = (await env.DB.prepare("SELECT id FROM agenda_items WHERE ticket_id = ? AND status = 'Aberta' AND technician <> ?").bind(id, agent).all()).results;
+      for (const ag of abertas) {
+        await env.DB.prepare('UPDATE agenda_items SET technician = ? WHERE id = ?').bind(agent, ag.id).run();
+        await syncGoogleCalendar(env, ag.id);
+      }
+    }
   }
   // Edição dos dados de classificação do chamado (corrige erros de preenchimento).
   if (b.title !== undefined || b.category !== undefined || b.sector !== undefined || b.priority !== undefined || b.description !== undefined || b.scheduledFrom !== undefined || b.scheduledTo !== undefined || b.execTo !== undefined) {
@@ -1178,7 +1183,9 @@ async function reviewReport(env, user, reportId, b) {
     const clientCompany = ticket ? ticket.client_company : '';
     const clientRow = await env.DB.prepare('SELECT email FROM clients WHERE company = ?').bind(clientCompany).first();
     if (clientRow && clientRow.email) {
-      await sendReportEmail(env, clientRow.email, {ticketId: r.ticket_id, templateName: r.template_name, items});
+      const cfg = await getEmailConfig(env);
+      await sendReportEmail(env, clientRow.email, {ticketId: r.ticket_id, templateName: r.template_name, items, fromName: cfg.from_name || ''});
+      await postMessage(env, r.ticket_id, 'Sistema', `${r.template_name} enviado por e-mail para ${clientRow.email}.`, {system: true});
     }
   } catch { /* e-mail não configurado, não ativo ou envio falhou: não impede a validação do relatório */ }
 }
@@ -1595,7 +1602,7 @@ async function sendRawEmail(env, to, subject, html) {
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {'content-type': 'application/json', authorization: `Bearer ${cfg.api_key}`},
-    body: JSON.stringify({from: cfg.from_email, to: [to], subject, html})
+    body: JSON.stringify({from: cfg.from_name ? `${String(cfg.from_name).replace(/[<>"]/g, '')} <${cfg.from_email}>` : cfg.from_email, to: [to], reply_to: cfg.from_email, subject, html})
   });
   const out = await res.json().catch(() => ({}));
   if (!res.ok) fail(502, `O envio de e-mail falhou: ${(out && out.message) || res.status}`);
@@ -1605,14 +1612,15 @@ async function saveEmailConfig(env, b) {
   const enabled = b.enabled ? 1 : 0;
   const fromEmail = reqStr(b.fromEmail, 'E-mail remetente', 5, 255);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEmail)) fail(400, 'E-mail remetente inválido.');
+  const fromName = optStr(b.fromName, 80, 'Nome do remetente');
   if (String(b.apiKey || '') === '__manter__') {
     const cur = await env.DB.prepare('SELECT api_key FROM email_config WHERE id = 1').first();
     if (!cur || !cur.api_key) fail(400, 'Informe a chave de API.');
-    await env.DB.prepare('UPDATE email_config SET from_email = ?, enabled = ? WHERE id = 1').bind(fromEmail, enabled).run();
+    await env.DB.prepare('UPDATE email_config SET from_email = ?, from_name = ?, enabled = ? WHERE id = 1').bind(fromEmail, fromName, enabled).run();
     return;
   }
   const apiKey = reqStr(b.apiKey, 'Chave de API', 8, 200);
-  await env.DB.prepare('UPDATE email_config SET api_key = ?, from_email = ?, enabled = ? WHERE id = 1').bind(apiKey, fromEmail, enabled).run();
+  await env.DB.prepare('UPDATE email_config SET api_key = ?, from_email = ?, from_name = ?, enabled = ? WHERE id = 1').bind(apiKey, fromEmail, fromName, enabled).run();
 }
 async function testEmailConnection(env, toAddress) {
   if (!toAddress || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toAddress)) fail(400, 'Seu usuário precisa de um e-mail válido para receber o teste.');
@@ -1628,8 +1636,40 @@ async function sendReportEmail(env, to, r) {
     <h2 style="margin:0 0 4px">Relatório do chamado #${r.ticketId}</h2>
     <p style="margin:0 0 16px;color:#667">${escHtml(r.templateName)} · validado</p>
     <table style="border-collapse:collapse">${linhas}</table>
+    ${r.fromName ? `<p style="margin:20px 0 0;color:#667">${escHtml(r.fromName)}</p>` : ''}
   </div>`;
-  await sendRawEmail(env, to, `Relatório de atendimento · Chamado #${r.ticketId}`, html);
+  await sendRawEmail(env, to, `Relatório de atendimento · Chamado #${r.ticketId}${r.fromName ? ` · ${String(r.fromName).replace(/[\r\n]/g, ' ')}` : ''}`, html);
+}
+// Itens do relatório, linha por linha (rótulo + valor), com anexos pelo nome do arquivo.
+async function reportItems(env, r) {
+  const values = JSON.parse(r.values_json || '{}');
+  const items = [];
+  for (const f of JSON.parse(r.fields_json)) {
+    let value = values[f.id] || '—';
+    if (f.kind === 'attachment' && values[f.id]) {
+      const a = await env.DB.prepare('SELECT filename FROM attachments WHERE id = ?').bind(values[f.id]).first();
+      value = a ? `Anexo: ${a.filename}` : '—';
+    }
+    items.push({label: f.label, value});
+  }
+  return items;
+}
+// Envio manual (botão "Enviar por e-mail" na tela de validação): só relatório já validado.
+async function emailReportManual(env, user, reportId, b) {
+  const r = await env.DB.prepare('SELECT * FROM closing_reports WHERE id = ?').bind(reportId).first();
+  if (!r) fail(404, 'Relatório não encontrado.');
+  if (r.status !== 'approved') fail(409, 'Valide o relatório antes de enviar ao cliente.');
+  let to = String(b.to || '').trim().toLowerCase();
+  if (!to) {
+    const t = await env.DB.prepare('SELECT client_company FROM tickets WHERE id = ?').bind(r.ticket_id).first();
+    const c = t ? await env.DB.prepare('SELECT email FROM clients WHERE company = ?').bind(t.client_company).first() : null;
+    to = c && c.email ? String(c.email).trim().toLowerCase() : '';
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) fail(400, 'Informe um e-mail válido para o cliente.');
+  const cfg = await getEmailConfig(env);
+  await sendReportEmail(env, to, {ticketId: r.ticket_id, templateName: r.template_name, items: await reportItems(env, r), fromName: cfg.from_name || ''});
+  await postMessage(env, r.ticket_id, 'Sistema', `${r.template_name} enviado por e-mail para ${to} por ${user.name}.`, {system: true});
+  return `Relatório enviado para ${to}.`;
 }
 function escHtml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -1736,14 +1776,17 @@ async function syncGoogleCalendar(env, agendaId) {
     const [hh, mi] = a.scheduled_time.split(':').map(Number);
     const startIso = new Date(Date.UTC(y, mo - 1, d, hh, mi)).toISOString();
     const endIso = new Date(Date.UTC(y, mo - 1, d, hh + 1, mi)).toISOString();
+    const multi = a.scheduled_to && a.scheduled_to > a.scheduled_date;
+    const fim = multi ? new Date(new Date(a.scheduled_to + 'T00:00:00Z').getTime() + 86400000).toISOString().slice(0, 10) : '';
+    const fmtBr = iso => iso.split('-').reverse().join('/');
     // E-mail do técnico (cadastro do usuário) entra como convidado: ele recebe o convite no Google.
     const tech = await env.DB.prepare('SELECT email FROM users WHERE name = ? AND active = 1').bind(a.technician).first();
     const event = {
       summary: `${a.task_type} · Chamado #${a.ticket_id}${a.status === 'Cancelada' ? ' [CANCELADA]' : ''}`,
-      description: `${t ? t.title : ''} — ${t ? t.client_company : ''} · Técnico: ${a.technician} · Status: ${a.status}`,
+      description: `${t ? t.title : ''} — ${t ? t.client_company : ''} · Técnico: ${a.technician} · ${multi ? `Período: ${fmtBr(a.scheduled_date)} a ${fmtBr(a.scheduled_to)} · ` : ''}Horário: ${a.scheduled_time} · Status: ${a.status}`,
       location: a.address || '',
-      start: {dateTime: startIso, timeZone: 'America/Sao_Paulo'},
-      end: {dateTime: endIso, timeZone: 'America/Sao_Paulo'},
+      start: multi ? {date: a.scheduled_date} : {dateTime: startIso, timeZone: 'America/Sao_Paulo'},
+      end: multi ? {date: fim} : {dateTime: endIso, timeZone: 'America/Sao_Paulo'},
       attendees: tech && tech.email ? [{email: tech.email}] : []
     };
     const base = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(auth.calendarId)}/events`;
@@ -1854,6 +1897,7 @@ async function route(req, env, url) {
   if (seg[0] === 'tickets' && seg[2] === 'safety' && method === 'PATCH') { await saveTicketSafety(env, user, Number(seg[1]), b); return ok(); }
   if (seg[0] === 'tickets' && seg[2] === 'agenda' && method === 'POST') { need(user, 'receive'); return json({id: await addAgenda(env, user, Number(seg[1]), b)}, 201); }
   if (seg[0] === 'agenda' && seg[1] && method === 'PATCH') { need(user, 'receive'); await patchAgenda(env, user, seg[1], b); return ok(); }
+  if (seg[0] === 'reports' && seg[2] === 'email' && method === 'POST') { need(user, 'review'); return json({message: await emailReportManual(env, user, seg[1], b)}); }
   if (seg[0] === 'reports' && seg[2] === 'review' && method === 'POST') { need(user, 'review'); await reviewReport(env, user, seg[1], b); return ok(); }
   // Gera um novo link de abertura de chamado (o anterior deixa de funcionar).
   if (seg[0] === 'clients' && seg[1] && seg[2] === 'link' && method === 'POST') {
