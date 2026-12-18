@@ -793,7 +793,26 @@ async function addAgenda(env, user, ticketId, a) {
   const quando = dateTo ? `de ${fmt(v.date)} a ${fmt(dateTo)}` : `para ${fmt(v.date)}`;
   await postMessage(env, ticketId, 'Sistema', `${v.taskType} agendada ${quando} às ${v.time} com ${v.technician} (por ${user.name}).`, {system: true});
   await syncGoogleCalendar(env, id);
+  await emailTechnicianVisit(env, {ticketId, title: t.title, client: t.client_company, taskType: v.taskType, date: v.date, dateTo, time: v.time, technician: v.technician, address});
   return id;
+}
+// Avisa o técnico por e-mail, automaticamente, quando a visita é agendada (se o envio de e-mail estiver ativo e ele tiver e-mail).
+async function emailTechnicianVisit(env, d) {
+  try {
+    const u = await env.DB.prepare('SELECT email FROM users WHERE name = ? AND active = 1').bind(d.technician).first();
+    let to = u && u.email ? u.email : '';
+    if (!to) { const e = await env.DB.prepare('SELECT email FROM employees WHERE name = ? AND active = 1').bind(d.technician).first(); to = e && e.email ? e.email : ''; }
+    if (!to) return;
+    const fmt = iso => iso.split('-').reverse().join('/');
+    const quando = d.dateTo ? `de ${fmt(d.date)} a ${fmt(d.dateTo)}, a partir das ${d.time}` : `em ${fmt(d.date)} às ${d.time}`;
+    const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111">
+      <h2 style="margin:0 0 8px">Visita agendada · Chamado #${d.ticketId}</h2>
+      <p style="margin:0 0 4px"><strong>${escHtml(d.taskType)}</strong> ${escHtml(quando)}</p>
+      <p style="margin:0 0 4px">Cliente: ${escHtml(d.client)}</p>
+      <p style="margin:0 0 4px">Chamado: ${escHtml(d.title)}</p>
+      <p style="margin:0">Endereço: ${escHtml(d.address || 'endereço do cliente')}</p></div>`;
+    await sendRawEmail(env, to, `Visita agendada · Chamado #${d.ticketId}`, html);
+  } catch { /* e-mail não configurado ou falhou: o agendamento segue normal */ }
 }
 function diasIntervalo(de, ate) {
   const ini = new Date(de + 'T00:00:00Z');
@@ -1137,9 +1156,10 @@ async function reviewReport(env, user, reportId, b) {
   const feedback = optStr(b.feedback, 2000, 'Observação');
   const now = new Date().toISOString();
   // Na validação o revisor escolhe o tipo de serviço (código fiscal) usado na NF-e.
-  if (approve && !r.service_name) {
+  // O tipo de serviço é opcional: sem ele (ou com dados fiscais incompletos) o relatório é validado e enviado ao cliente, só não gera a NF-e.
+  if (approve && !r.service_name && b.service) {
     const svc = await env.DB.prepare('SELECT * FROM services WHERE id = ? AND active = 1').bind(String(b.service || '')).first();
-    if (!svc) fail(400, 'Selecione o tipo de serviço para gerar a NF-e.');
+    if (!svc) fail(400, 'Tipo de serviço inválido.');
     await env.DB.prepare('UPDATE closing_reports SET service_id = ?, service_name = ?, service_code = ? WHERE id = ? AND status = ?')
       .bind(svc.id, svc.name, svc.code, reportId, 'pending').run();
     Object.assign(r, {service_id: svc.id, service_name: svc.name, service_code: svc.code});
@@ -1153,9 +1173,10 @@ async function reviewReport(env, user, reportId, b) {
     return;
   }
   const {issues, fiscal, values} = await invoiceIssues(env, r);
-  if (issues.length) fail(400, issues[0]);
-  const base = Number(values.value);
-  const iss = r2(base * fiscal.iss_rate / 100);
+  if (!r.service_name) issues.unshift('Tipo de serviço não selecionado.');
+  const gerarNf = issues.length === 0;
+  const base = Number(values.value) || 0;
+  const iss = gerarNf ? r2(base * fiscal.iss_rate / 100) : 0;
   const ticket = await env.DB.prepare('SELECT client_company FROM tickets WHERE id = ?').bind(r.ticket_id).first();
   const items = [];
   for (const f of JSON.parse(r.fields_json)) {
@@ -1166,18 +1187,17 @@ async function reviewReport(env, user, reportId, b) {
     }
     items.push({label: f.label, value});
   }
-  await env.DB.batch([
-    update,
-    env.DB.prepare(
+  const stmts = [update];
+  if (gerarNf) stmts.push(env.DB.prepare(
       `INSERT INTO invoices (id, number, report_id, ticket_id, client, status, template_name, service_name, service_code,
         iss_rate, base, iss, net, items_json, created_at)
        VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM invoices), ?, ?, ?, 'Simulação — sem validade fiscal', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(uid(), reportId, r.ticket_id, ticket ? ticket.client_company : '—', r.template_name, r.service_name, r.service_code,
-      fiscal.iss_rate, base, iss, r2(base - iss), JSON.stringify(items), now),
-    env.DB.prepare(
+      fiscal.iss_rate, base, iss, r2(base - iss), JSON.stringify(items), now));
+  stmts.push(env.DB.prepare(
       'INSERT INTO ticket_messages (id, ticket_id, author, body, time_text, internal, system, seq) VALUES (?, ?, ?, ?, ?, 0, 1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM ticket_messages WHERE ticket_id = ?))'
-    ).bind(uid(), r.ticket_id, 'Sistema', `${r.template_name} validado por ${user.name}. NF-e demonstrativa gerada.`, nowText(), r.ticket_id)
-  ]);
+    ).bind(uid(), r.ticket_id, 'Sistema', `${r.template_name} validado por ${user.name}. ${gerarNf ? 'NF-e demonstrativa gerada.' : `NF-e não gerada (${issues[0]})`}`, nowText(), r.ticket_id));
+  await env.DB.batch(stmts);
   // Relatório validado: envia por e-mail ao cliente, se o e-mail estiver configurado/ativo e o cliente tiver e-mail cadastrado.
   try {
     const clientCompany = ticket ? ticket.client_company : '';
@@ -1186,8 +1206,13 @@ async function reviewReport(env, user, reportId, b) {
       const cfg = await getEmailConfig(env);
       await sendReportEmail(env, clientRow.email, {ticketId: r.ticket_id, templateName: r.template_name, items, fromName: cfg.from_name || ''});
       await postMessage(env, r.ticket_id, 'Sistema', `${r.template_name} enviado por e-mail para ${clientRow.email}.`, {system: true});
+    } else {
+      await postMessage(env, r.ticket_id, 'Sistema', `E-mail não enviado: o cliente "${clientCompany}" não tem e-mail cadastrado.`, {system: true});
     }
-  } catch { /* e-mail não configurado, não ativo ou envio falhou: não impede a validação do relatório */ }
+  } catch (e) {
+    // Não impede a validação, mas registra o motivo no histórico do chamado para o gestor corrigir e reenviar pelo botão "Enviar por e-mail".
+    try { await postMessage(env, r.ticket_id, 'Sistema', `E-mail ao cliente não enviado: ${(e && e.message) || 'erro desconhecido'}`, {system: true}); } catch { /* ignora */ }
+  }
 }
 
 /* ==================== Cadastros e configurações ==================== */
@@ -1800,6 +1825,9 @@ async function syncGoogleCalendar(env, agendaId) {
     if (res.ok && out.id && out.id !== a.google_event_id) {
       await env.DB.prepare('UPDATE agenda_items SET google_event_id = ? WHERE id = ?').bind(out.id, agendaId).run();
     }
+    // Guarda o resultado para aparecer em Configurações → Integrações (ajuda a achar o motivo se o evento não for criado).
+    const resumo = res.ok ? `Último evento criado em ${nowText()} (chamado #${a.ticket_id}).` : `Falha ao criar evento em ${nowText()}: ${(out.error && out.error.message) || res.status}`;
+    await env.DB.prepare('UPDATE google_config SET last_sync_text = ? WHERE id = 1').bind(resumo).run();
   } catch { /* integração com o Google indisponível no momento: o agendamento no ATENDA segue normal */ }
 }
 

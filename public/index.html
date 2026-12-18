@@ -1222,13 +1222,15 @@ function googleAgendaUrl(a, t) {
   return 'https://calendar.google.com/calendar/render?' + params.toString();
 }
 /* Botões de contato do técnico da visita: WhatsApp (telefone do colaborador) e e-mail (cadastro do usuário). */
+function googleAutoOn() { return !!(S.google && S.google.enabled && S.google.configured); }
+function emailAutoOn() { return !!(S.email && S.email.enabled && S.email.configured); }
 function visitaQuando(a) { return a.dateTo && a.dateTo > a.date ? `${fmtDate(a.date)} a ${fmtDate(a.dateTo)}` : fmtDate(a.date); }
 function techContactHtml(a, t) {
   const c = (S.techContacts || {})[a.technician] || {};
   const digits = String(c.phone || '').replace(/\D/g, '');
   const msg = `Olá, ${a.technician}! Visita agendada: ${a.taskType} · Chamado #${t.id} (${t.client}) ${a.dateTo && a.dateTo > a.date ? `de ${fmtDate(a.date)} a ${fmtDate(a.dateTo)}, a partir das ${a.time}` : `em ${fmtDate(a.date)} às ${a.time}`}. Endereço: ${a.address || 'endereço do cliente'}.`;
   const wa = digits ? `<a class="btn sm" target="_blank" rel="noopener" href="${h(`https://wa.me/${digits.length === 10 || digits.length === 11 ? '55' + digits : digits}?text=${encodeURIComponent(msg)}`)}">${ic('check')} WhatsApp do técnico</a>` : '<span class="muted" style="font-size:12.5px">Cadastre o telefone do técnico no colaborador.</span>';
-  const mail = c.email ? `<a class="btn sm" href="${h(`mailto:${c.email}?subject=${encodeURIComponent(`Visita agendada · Chamado #${t.id}`)}&body=${encodeURIComponent(msg)}`)}">E-mail ao técnico</a>` : '';
+  const mail = c.email ? (emailAutoOn() ? '<span class="muted" style="font-size:12.5px">✓ E-mail enviado ao técnico automaticamente.</span>' : `<a class="btn sm" href="${h(`mailto:${c.email}?subject=${encodeURIComponent(`Visita agendada · Chamado #${t.id}`)}&body=${encodeURIComponent(msg)}`)}">E-mail ao técnico</a>`) : '';
   return `<div class="actions" style="margin-top:6px;gap:6px;flex-wrap:wrap">${wa}${mail}</div>`;
 }
 function agendaTicketHtml(t) {
@@ -1236,7 +1238,7 @@ function agendaTicketHtml(t) {
   return `<div class="card"><h2>Agenda deste chamado</h2>
     ${items.length ? items.map(a => `<div class="cardk" style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;align-items:center">
       <div><strong>${visitaQuando(a)} · ${h(a.time)} · ${h(a.taskType)}</strong><div class="muted">${h(a.technician)} · ${h(a.address || 'Sem endereço')}</div>
-        <a class="btn sm" style="margin-top:6px" target="_blank" rel="noopener" href="${h(googleAgendaUrl(a, t))}">Adicionar ao Google Agenda</a>
+        ${googleAutoOn() ? '<div class="muted" style="margin-top:6px;font-size:12.5px">✓ Evento criado automaticamente no Google Agenda (convite enviado ao técnico).</div>' : `<a class="btn sm" style="margin-top:6px" target="_blank" rel="noopener" href="${h(googleAgendaUrl(a, t))}">Adicionar ao Google Agenda</a><div class="muted" style="font-size:12.5px">Para criar o evento sozinho, conecte o Google em Configurações → Integrações.</div>`}
         ${techContactHtml(a, t)}</div>
       <select data-change="agendaStatus" data-id="${h(a.id)}" aria-label="Status do agendamento" ${can('receive') ? '' : 'disabled'}>${selectOpts(AGENDA_STATUS, a.status)}</select></div>`).join('') : '<div class="muted">Nenhuma visita agendada.</div>'}
     ${can('receive') && !t.archived && t.status !== 'Resolvido' ? `<h3>Agendar visita</h3><form class="stack" data-form="agenda" data-id="${t.id}">${agendaFieldsHtml('a_', t.agent)}<div class="actions"><button class="btn primary" type="submit">Agendar</button></div></form>` : ''}
@@ -1327,7 +1329,7 @@ function reviewPanel(r) {
       ${r.status === 'approved' && can('review') ? `<button class="btn sm primary no-print" data-act="emailReport" data-id="${h(r.id)}">${ic('check')} Enviar por e-mail</button>` : ''}
       ${can('configure') && r.status !== 'approved' ? `<button class="btn sm" data-act="excluirRelatorio" data-id="${h(r.id)}">${ic('trash')} Excluir relatório</button>` : ''}<button class="btn sm" data-act="closeReview">Fechar</button></div></div>
     <p class="muted">${h(r.authorName)} · ${h(r.templateName)}${r.serviceName ? ` · ${h(r.serviceCode)} ${h(r.serviceName)}` : ''} · tipo de chamado: ${h(r.ticketCategory)}</p>
-    ${r.status === 'pending' ? (issues.length ? `<div class="issues"><strong>Pendências para gerar NF-e:</strong><ul>${issues.map(i => `<li>${h(i)}</li>`).join('')}</ul></div>` : '<div class="notice">Pronto para gerar NF-e demonstrativa.</div>') : ''}
+    ${r.status === 'pending' ? (issues.length ? `<div class="issues"><strong>Pendências para gerar NF-e (não impedem validar nem enviar o e-mail):</strong><ul>${issues.map(i => `<li>${h(i)}</li>`).join('')}</ul></div>` : '<div class="notice">Pronto para gerar NF-e demonstrativa.</div>') : ''}
     <dl class="dl report-lines">${r.fields.map(f => `<div><dt>${h(f.label)}</dt><dd>${valueHtml(f, r.values[f.id])}</dd></div>`).join('')}</dl>
     ${contextoHtml(r)}
     ${r.feedback ? `<div class="notice">${h(r.feedback)}</div>` : ''}
@@ -2137,7 +2139,7 @@ const FORMS = {
     const approve = !!submitter && submitter.value === 'approve';
     await api('POST', `/api/reports/${f.dataset.id}/review`, {approve, feedback: f.elements.feedback.value, service: f.elements.service ? f.elements.service.value : ''});
     selRep = null;
-    return approve ? 'Relatório validado. NF-e demonstrativa gerada.' : 'Relatório devolvido para correção.';
+    return approve ? 'Relatório validado. Veja no histórico do chamado se o e-mail foi enviado.' : 'Relatório devolvido para correção.';
   },
   async gen(f) {
     G = {show: true, type: f.elements.type.value, status: f.elements.status.value, fmt: f.elements.fmt.value};
