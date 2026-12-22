@@ -1869,6 +1869,7 @@ async function googleOauthCallback(env, url, code, state) {
   });
   const out = await res.json().catch(() => ({}));
   if (!res.ok || !out.refresh_token) fail(502, `Google recusou a autorização: ${out.error_description || out.error || res.status}`);
+  if (out.scope && !out.scope.includes('calendar.events')) fail(400, 'A permissão da agenda não foi marcada. Conecte de novo e marque a caixinha de acesso à Google Agenda.');
   await env.DB.prepare("UPDATE google_config SET refresh_token = ?, enabled = 1, oauth_state = '', last_sync_text = ? WHERE id = 1")
     .bind(out.refresh_token, `Conectado em ${nowText()}`).run();
 }
@@ -2049,6 +2050,7 @@ async function route(req, env, url) {
   // Upload de anexo: corpo binário (não JSON), tratado antes de body().
   if (method === 'POST' && path === '/api/attachments') return json(await uploadAttachment(req, env, user), 201);
   if (method === 'GET' && path.startsWith('/api/attachments/')) return downloadAttachment(env, path.split('/')[3]);
+  if (method === 'GET' && path === '/api/google/auth-url') { needScreen(user, ['config']); need(user, 'configure'); return json({url: await googleAuthUrl(env, url)}); }
   if (method === 'GET') fail(404, 'Não encontrado.');
 
   const seg = path.split('/').filter(Boolean).slice(1); // sem "api"
@@ -2214,7 +2216,6 @@ async function route(req, env, url) {
   if (seg[0] === 'epis' && seg[1] && method === 'PATCH') { needScreen(user, ['rh']); await patchEpiStatus(env, user, seg[1], b); return ok(); }
   if (seg[0] === 'exams' && !seg[1] && method === 'POST') { needScreen(user, ['rh']); await saveExam(env, user, b); return ok(); }
   if (seg[0] === 'google' && !seg[1] && method === 'PUT') { need(user, 'configure'); await saveGoogleConfig(env, b); return ok(); }
-  if (seg[0] === 'google' && seg[1] === 'auth-url' && method === 'GET') { need(user, 'configure'); return json({url: await googleAuthUrl(env, url)}); }
   if (seg[0] === 'google' && seg[1] === 'disconnect' && method === 'POST') { need(user, 'configure'); await disconnectGoogle(env); return ok(); }
   if (path === '/api/fiscal' && method === 'PUT') { need(user, 'configure'); await putFiscal(env, b); return ok(); }
   if (path === '/api/sla' && method === 'PUT') { need(user, 'configure'); await putSla(env, b); return ok(); }
