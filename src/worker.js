@@ -322,6 +322,9 @@ async function login(req, env) {
   const password = String(b.password || '');
   const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
   if (!user || !user.active || !(await verifyPassword(password, user.password_hash))) fail(401, 'Email ou senha inválidos.');
+  return startSession(env, user);
+}
+async function startSession(env, user) {
   const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(Date.now()),
@@ -1287,8 +1290,78 @@ async function forgotPassword(env, url, b) {
     <p><a href="${link}" style="display:inline-block;background:#7c3aed;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">Criar nova senha</a></p>
     <p style="color:#667">O link vale por 1 hora e só pode ser usado uma vez. Se você não pediu, ignore este e-mail: sua senha atual continua valendo.</p></div>`;
   try { await sendRawEmail(env, user.email, 'ATENDA: criar nova senha', html); }
-  catch { fail(503, 'Não foi possível enviar o e-mail agora. Peça a um gestor para redefinir sua senha em Configurações > Usuários.'); }
+  catch {
+    // Sem e-mail enviado, o pedido não conta: a pessoa pode tentar de novo na hora.
+    await env.DB.prepare('DELETE FROM password_resets WHERE user_id = ?').bind(user.id).run();
+    fail(503, 'Não foi possível enviar o e-mail agora. Peça a um gestor para redefinir sua senha em Configurações > Usuários.');
+  }
   return msg;
+}
+
+/* Entrar sem senha: e-mail com um código de 6 números e um link. Vale 15 minutos, uma vez só. */
+const CODE_MS = 15 * 60 * 1000, CODE_TRIES = 5, CODES_PER_HOUR = 6;
+async function ensureLoginCodes(env) {
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS login_codes (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, code_hash TEXT NOT NULL, link_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)').run();
+}
+function sixDigits() {
+  const n = new Uint32Array(1);
+  do crypto.getRandomValues(n); while (n[0] >= 4294000000); // descarta a sobra para todos os códigos terem a mesma chance
+  return String(n[0] % 1000000).padStart(6, '0');
+}
+async function requestLoginCode(env, url, b) {
+  const email = String(b.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Informe um e-mail válido.');
+  const msg = 'Se este e-mail estiver cadastrado, enviamos um código de acesso. Confira a caixa de entrada e o spam.';
+  const user = await env.DB.prepare('SELECT id, name, email, active FROM users WHERE email = ?').bind(email).first();
+  if (!user || !user.active) return msg;
+  await ensureLoginCodes(env);
+  const now = Date.now();
+  const c = await env.DB.prepare('SELECT COUNT(*) AS n, MAX(created_at) AS last FROM login_codes WHERE user_id = ? AND created_at > ?').bind(user.id, now - 60 * 60 * 1000).first();
+  if (c && (c.n >= CODES_PER_HOUR || (c.last && c.last > now - 60 * 1000))) return msg;
+  const id = uid(), code = sixDigits(), token = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const link = `${url.origin}/?entrar=${token}`;
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111">
+    <p>Olá, ${escHtml(user.name)}.</p>
+    <p>Seu código para entrar no ATENDA:</p>
+    <p style="font-size:30px;font-weight:bold;letter-spacing:6px;margin:12px 0">${code}</p>
+    <p>Ou entre direto pelo botão:</p>
+    <p><a href="${link}" style="display:inline-block;background:#7c3aed;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">Entrar no ATENDA</a></p>
+    <p style="color:#667">Vale por 15 minutos e só pode ser usado uma vez. Não passe este código para ninguém. Se você não pediu, ignore este e-mail.</p></div>`;
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM login_codes WHERE created_at < ?').bind(now - 60 * 60 * 1000),
+    env.DB.prepare('INSERT INTO login_codes (id, user_id, code_hash, link_hash, expires_at, attempts, used, created_at) VALUES (?, ?, ?, ?, ?, 0, 0, ?)').bind(id, user.id, await sha256hex(`${id}:${code}`), await sha256hex(token), now + CODE_MS, now)
+  ]);
+  try { await sendRawEmail(env, user.email, 'ATENDA: seu código de acesso', html); }
+  catch {
+    await env.DB.prepare('DELETE FROM login_codes WHERE id = ?').bind(id).run();
+    fail(503, 'Não foi possível enviar o e-mail agora. Entre com a sua senha ou fale com um gestor.');
+  }
+  // Só o código mais novo vale.
+  await env.DB.prepare('UPDATE login_codes SET used = 1 WHERE user_id = ? AND id <> ?').bind(user.id, id).run();
+  return msg;
+}
+async function loginWithCode(env, b) {
+  await ensureLoginCodes(env);
+  const now = Date.now();
+  let row;
+  if (b.token) {
+    row = await env.DB.prepare('SELECT * FROM login_codes WHERE link_hash = ? AND used = 0 AND expires_at > ?').bind(await sha256hex(String(b.token)), now).first();
+    if (!row) fail(400, 'Este link expirou ou já foi usado. Peça um novo código.');
+  } else {
+    const bad = 'Código incorreto ou vencido. Confira os 6 números ou peça um novo código.';
+    const code = String(b.code || '').replace(/\D/g, '');
+    row = await env.DB.prepare('SELECT c.* FROM login_codes c JOIN users u ON u.id = c.user_id WHERE u.email = ? AND c.used = 0 AND c.expires_at > ? ORDER BY c.created_at DESC LIMIT 1').bind(String(b.email || '').trim().toLowerCase(), now).first();
+    if (!row) fail(400, bad);
+    // Conta a tentativa antes de conferir: no máximo 5 por código.
+    const t = await env.DB.prepare('UPDATE login_codes SET attempts = attempts + 1 WHERE id = ? AND used = 0 AND attempts < ?').bind(row.id, CODE_TRIES).run();
+    if (!t.meta.changes) fail(400, 'Muitas tentativas com este código. Peça um novo código.');
+    if (await sha256hex(`${row.id}:${code}`) !== row.code_hash) fail(400, bad);
+  }
+  const claim = await env.DB.prepare('UPDATE login_codes SET used = 1 WHERE id = ? AND used = 0').bind(row.id).run();
+  if (!claim.meta.changes) fail(400, 'Este código já foi usado. Peça um novo código.');
+  const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(row.user_id).first();
+  if (!user || !user.active) fail(401, 'Este usuário está desativado.');
+  return startSession(env, user);
 }
 async function resetPassword(env, b) {
   const token = String(b.token || '');
@@ -1862,8 +1935,9 @@ async function syncGoogleCalendar(env, agendaId) {
     const t = await env.DB.prepare('SELECT title, client_company FROM tickets WHERE id = ?').bind(a.ticket_id).first();
     const [y, mo, d] = a.scheduled_date.split('-').map(Number);
     const [hh, mi] = a.scheduled_time.split(':').map(Number);
-    const startIso = new Date(Date.UTC(y, mo - 1, d, hh, mi)).toISOString();
-    const endIso = new Date(Date.UTC(y, mo - 1, d, hh + 1, mi)).toISOString();
+    // Sem o "Z": o Google interpreta como horário de Brasília (timeZone abaixo). Com "Z" o evento cairia 3 horas antes.
+    const startIso = new Date(Date.UTC(y, mo - 1, d, hh, mi)).toISOString().slice(0, 19);
+    const endIso = new Date(Date.UTC(y, mo - 1, d, hh + 1, mi)).toISOString().slice(0, 19);
     const multi = a.scheduled_to && a.scheduled_to > a.scheduled_date;
     const fim = multi ? new Date(new Date(a.scheduled_to + 'T00:00:00Z').getTime() + 86400000).toISOString().slice(0, 10) : '';
     const fmtBr = iso => iso.split('-').reverse().join('/');
@@ -1961,6 +2035,8 @@ async function route(req, env, url) {
   const method = req.method, path = url.pathname;
   if (method === 'POST' && path === '/api/login') return login(req, env);
   if (method === 'POST' && path === '/api/logout') return logout(req, env);
+  if (method === 'POST' && path === '/api/login/code') return json({message: await requestLoginCode(env, url, await body(req))});
+  if (method === 'POST' && path === '/api/login/code/verify') return loginWithCode(env, await body(req));
   if (method === 'POST' && path === '/api/password/forgot') return json({message: await forgotPassword(env, url, await body(req))});
   if (method === 'POST' && path === '/api/password/reset') { await resetPassword(env, await body(req)); return ok(); }
   if (path.startsWith('/api/public/')) return publicRoute(req, env, url);

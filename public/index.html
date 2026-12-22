@@ -414,6 +414,11 @@ body.auth .wrap{max-width:none;padding:0}
   .bar-fill{background:#555} th,td{border-color:#ccc}
   .badge{background:#eee!important;color:#000!important}
 }
+.pw{position:relative;display:block}
+.pw input{width:100%;padding-right:46px}
+.pw input::-ms-reveal{display:none}
+.pw .pw-eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:38px;height:38px;display:grid;place-items:center;background:none;border:0;padding:0;margin:0;color:inherit;opacity:.7;cursor:pointer;border-radius:8px}
+.pw .pw-eye:hover,.pw .pw-eye:focus-visible{opacity:1}
 </style>
 </head>
 <body>
@@ -451,6 +456,8 @@ const PRIO_CLASS = {Urgente:'b-urg', Alta:'b-alta', Normal:'b-normal', Baixa:'b-
 const STATUS_CLASS = {'Novo':'st-novo', 'Em triagem':'st-triagem', 'Em atendimento':'st-atend', 'Aguardando cliente':'st-aguard', 'Resolvido':'st-resol', 'Cancelado':'st-cancel'};
 /* Ícones (traço, 24×24). */
 const IC = {
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/>',
   dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   chamados: '<path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2.5a2.5 2.5 0 0 0 0 5V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2.5a2.5 2.5 0 0 0 0-5z"/><path d="M14 5v2M14 11v2M14 17v2"/>',
   agenda: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 17.5h.01M12 17.5h.01"/>',
@@ -1649,7 +1656,7 @@ function usuariosTabHtml(c) {
         <label>Email<input type="email" name="email" required maxlength="255"></label>
         ${S.profiles.length ? `<label>Perfil de acesso<select name="profileId">${S.profiles.map(p => `<option value="${h(p.id)}" ${p.id === 'p_atendente' ? 'selected' : ''}>${h(p.name)}</option>`).join('')}</select></label>`
           : `<label>Perfil<select name="role">${Object.entries(ROLE_LABEL).map(([k, l]) => `<option value="${k}">${h(l)}</option>`).join('')}</select></label>`}
-        <label>Senha inicial<input type="password" name="password" required minlength="8" maxlength="100" autocomplete="new-password"></label>
+        <label>Senha inicial<span class="pw"><input type="password" name="password" required minlength="8" maxlength="100" autocomplete="new-password"><button type="button" class="pw-eye" data-act="verSenha" aria-label="Mostrar senha" title="Mostrar senha">${ic('eye')}</button></span></label>
         <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="notifyChamados" checked style="width:auto"> Recebe aviso de chamado novo</label>
         <p class="muted" style="grid-column:1/-1;margin:0">Entregue a senha inicial pessoalmente ou por canal seguro. A pessoa entra com o email e essa senha.</p>
         <button class="btn primary" type="submit">Criar usuário</button>
@@ -1728,7 +1735,7 @@ function colaboradoresView() {
         <label>Cargo / função<input name="roleTitle" maxlength="100"></label>
         <label>Email<input type="email" name="email" maxlength="255"></label>
         <label>Telefone<input name="phone" maxlength="30"></label>
-        <label>Senha para o login (opcional)<input type="password" name="password" minlength="8" maxlength="100" autocomplete="new-password"></label>
+        <label>Senha para o login (opcional)<span class="pw"><input type="password" name="password" minlength="8" maxlength="100" autocomplete="new-password"><button type="button" class="pw-eye" data-act="verSenha" aria-label="Mostrar senha" title="Mostrar senha">${ic('eye')}</button></span></label>
         <p class="muted" style="grid-column:1/-1;margin:0">Com email e senha, o colaborador entra no ATENDA e recebe os avisos de chamado.</p>
         <button class="btn primary" type="submit">Cadastrar</button>
       </form></div>`;
@@ -1990,15 +1997,35 @@ function renderLogin() {
     <div class="card"><h1>Entrar no ATENDA</h1><p class="sub" style="margin-bottom:18px">Central de atendimento e gestão de chamados.</p>
     <form class="stack" data-form="login">
       <label>Email<input type="email" name="email" required autocomplete="username" placeholder="voce@empresa.com.br"></label>
-      <label>Senha<input type="password" name="password" required autocomplete="current-password"></label>
+      <label>Senha<span class="pw"><input type="password" name="password" required autocomplete="current-password"><button type="button" class="pw-eye" data-act="verSenha" aria-label="Mostrar senha" title="Mostrar senha">${ic('eye')}</button></span></label>
       <p id="login-err" role="alert" style="color:var(--danger);margin:0;min-height:1em;font-size:13px"></p>
       <button class="btn primary" type="submit" style="justify-content:center;padding:11px 15px">Entrar</button>
+      <button class="btn" type="button" data-act="entrarCodigo" style="justify-content:center;padding:11px 15px">Entrar sem senha (código por e-mail)</button>
       <button class="btn ghost" type="button" data-act="esqueciSenha" style="justify-content:center">Esqueci minha senha</button>
     </form></div>
     <p class="login-foot">Soluções Omega · ATENDA</p></div></div>`;
   document.title = 'ATENDA — Entrar';
 }
 // Tela pública: "Esqueci minha senha" (pede o e-mail) ou criar a nova senha pelo link recebido (?redefinir=...).
+// Entrar sem senha: pede o e-mail, depois o código de 6 números. O link do e-mail (?entrar=...) abre a etapa "link".
+function renderCodigo(etapa, valor, msg) {
+  renderLogin();
+  const card = $('.login .card'); if (!card) return;
+  const err = '<p id="login-err" role="alert" style="margin:0;min-height:1em;font-size:13px"></p>';
+  const voltar = '<button class="btn ghost" type="button" data-act="voltarLogin" style="justify-content:center">Voltar para o login</button>';
+  const btn = t => `<button class="btn primary" type="submit" style="justify-content:center;padding:11px 15px">${t}</button>`;
+  card.innerHTML = etapa === 'pedir'
+    ? `<h1>Entrar sem senha</h1><p class="sub" style="margin-bottom:18px">Enviaremos um código de 6 números para o seu e-mail de login.</p>
+      <form class="stack" data-form="pedirCodigo"><label>Email<input type="email" name="email" required autocomplete="username" value="${h(valor || '')}" placeholder="voce@empresa.com.br"></label>${err}${btn('Enviar código')}${voltar}</form>`
+    : etapa === 'digitar'
+    ? `<h1>Digite o código</h1><p class="sub" style="margin-bottom:18px">${h(msg || '')} O código vale por 15 minutos.</p>
+      <form class="stack" data-form="usarCodigo" data-email="${h(valor)}"><label>Código de 6 números<input name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000" style="font-size:22px;letter-spacing:6px;text-align:center"></label>${err}${btn('Entrar')}
+      <button class="btn ghost" type="button" data-act="entrarCodigo" data-email="${h(valor)}" style="justify-content:center">Pedir outro código</button>${voltar}</form>`
+    : `<h1>Entrar no ATENDA</h1><p class="sub" style="margin-bottom:18px">Seu link de acesso está pronto. Clique para entrar.</p>
+      <form class="stack" data-form="usarCodigo" data-token="${h(valor)}">${err}${btn('Entrar agora')}${voltar}</form>`;
+  const i = card.querySelector('input'); if (i) i.focus();
+  document.title = 'ATENDA — Entrar';
+}
 function renderSenhaPublica(modo, token) {
   renderLogin();
   const card = $('.login .card'); if (!card) return;
@@ -2012,8 +2039,8 @@ function renderSenhaPublica(modo, token) {
       </form>`
     : `<h1>Criar nova senha</h1><p class="sub" style="margin-bottom:18px">Escolha uma senha com pelo menos 8 caracteres.</p>
       <form class="stack" data-form="redefinir" data-token="${h(token)}">
-        <label>Nova senha<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
-        <label>Repita a nova senha<input type="password" name="password2" required minlength="8" autocomplete="new-password"></label>
+        <label>Nova senha<span class="pw"><input type="password" name="password" required minlength="8" autocomplete="new-password"><button type="button" class="pw-eye" data-act="verSenha" aria-label="Mostrar senha" title="Mostrar senha">${ic('eye')}</button></span></label>
+        <label>Repita a nova senha<span class="pw"><input type="password" name="password2" required minlength="8" autocomplete="new-password"><button type="button" class="pw-eye" data-act="verSenha" aria-label="Mostrar senha" title="Mostrar senha">${ic('eye')}</button></span></label>
         <p id="login-err" role="alert" style="margin:0;min-height:1em;font-size:13px"></p>
         <button class="btn primary" type="submit" style="justify-content:center;padding:11px 15px">Salvar nova senha</button>
         <button class="btn ghost" type="button" data-act="voltarLogin" style="justify-content:center">Voltar para o login</button>
@@ -2634,13 +2661,20 @@ const ACTS = {
     return act(() => api('POST', `/api/notifications/${el.dataset.id}/read`, {}).then(() => null));
   },
   readAll() { return act(() => api('POST', '/api/notifications/read-all', {}).then(() => 'Avisos marcados como lidos.')); },
+  verSenha(el) {
+    const i = el.parentElement.querySelector('input'); const ver = i.type === 'password';
+    i.type = ver ? 'text' : 'password';
+    el.innerHTML = ic(ver ? 'eyeoff' : 'eye');
+    el.title = ver ? 'Esconder senha' : 'Mostrar senha'; el.setAttribute('aria-label', el.title);
+  },
+  entrarCodigo(el) { const i = $('form[data-form=login] input[name=email]'); renderCodigo('pedir', el.dataset.email || (i ? i.value : '')); },
   esqueciSenha() { renderSenhaPublica('esqueci'); },
   voltarLogin() { history.replaceState(null, '', '/'); renderLogin(); },
   minhaSenha() {
     openModal('Alterar minha senha', `<form class="stack" data-form="minhaSenha">
-      <label>Senha atual<input type="password" name="current" required autocomplete="current-password"></label>
-      <label>Nova senha (mínimo 8 caracteres)<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
-      <label>Repita a nova senha<input type="password" name="password2" required minlength="8" autocomplete="new-password"></label>
+      <label>Senha atual<span class="pw"><input type="password" name="current" required autocomplete="current-password"><button type="button" class="pw-eye" data-act="verSenha" aria-label="Mostrar senha" title="Mostrar senha">${ic('eye')}</button></span></label>
+      <label>Nova senha (mínimo 8 caracteres)<span class="pw"><input type="password" name="password" required minlength="8" autocomplete="new-password"><button type="button" class="pw-eye" data-act="verSenha" aria-label="Mostrar senha" title="Mostrar senha">${ic('eye')}</button></span></label>
+      <label>Repita a nova senha<span class="pw"><input type="password" name="password2" required minlength="8" autocomplete="new-password"><button type="button" class="pw-eye" data-act="verSenha" aria-label="Mostrar senha" title="Mostrar senha">${ic('eye')}</button></span></label>
       <div class="actions end"><button class="btn ghost" type="button" data-act="closeModal">Cancelar</button><button class="btn primary" type="submit">Salvar senha</button></div></form>`);
   },
   senhaUsuario(el) {
@@ -2715,6 +2749,16 @@ document.addEventListener('submit', e => {
     api('POST', '/api/login', {email: f.elements.email.value, password: f.elements.password.value})
       .then(() => refresh()).then(() => { location.hash = '#/dashboard'; render(); })
       .catch(err => { btn.classList.remove('loading'); const el = $('#login-err'); if (el) el.textContent = err.message; });
+    return;
+  }
+  if (k === 'pedirCodigo' || k === 'usarCodigo') {
+    const btn = f.querySelector('button[type=submit]'); const el = $('#login-err'); el.textContent = '';
+    btn.classList.add('loading');
+    const p = k === 'pedirCodigo'
+      ? api('POST', '/api/login/code', {email: f.elements.email.value}).then(r => renderCodigo('digitar', f.elements.email.value.trim(), r.message))
+      : api('POST', '/api/login/code/verify', f.dataset.token ? {token: f.dataset.token} : {email: f.dataset.email, code: f.elements.code.value})
+        .then(() => { history.replaceState(null, '', '/'); return refresh(); }).then(() => { location.hash = '#/dashboard'; render(); });
+    p.catch(err => { btn.classList.remove('loading'); el.style.color = 'var(--danger)'; el.textContent = err.message; });
     return;
   }
   if (k === 'esqueci' || k === 'redefinir') {
@@ -2818,6 +2862,8 @@ window.addEventListener('hashchange', () => { if (S) render(); });
 
 (async function boot() {
   const tokenSenha = new URLSearchParams(location.search).get('redefinir');
+  const tokenEntrar = new URLSearchParams(location.search).get('entrar');
+  if (tokenEntrar) { renderCodigo('link', tokenEntrar); return; }
   if (tokenSenha) { renderSenhaPublica('redefinir', tokenSenha); return; }
   try { await refresh(); if (!location.hash) location.hash = '#/dashboard'; render(); }
   catch (e) { renderLogin(); }

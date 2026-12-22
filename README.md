@@ -46,6 +46,7 @@ atenda-gratis/
 ├── migracao-v25.sql      # remove os colaboradores e chamados fictícios de demonstração (Ana Martins, Paula Souza etc.) (rodar uma vez)
 ├── migracao-v26.sql      # senhas: tabela dos links de "Esqueci minha senha" (opcional: o sistema cria sozinho)
 ├── migracao-v27.sql      # e-mail: campo "Responder para" (opcional: o sistema cria sozinho)
+├── migracao-v28.sql      # entrar sem senha: códigos de acesso (opcional: o sistema cria sozinho)
 ├── scripts/hash-password.mjs  # gera hash para trocar senhas
 ├── wrangler.toml         # configuração do Worker e do banco
 └── package.json
