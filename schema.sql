@@ -431,3 +431,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS notifications_dedupe ON notifications (dedupe_
 CREATE INDEX IF NOT EXISTS notifications_by_user ON notifications (user_id, read);
 
 CREATE INDEX IF NOT EXISTS users_by_profile ON users (profile_id);
+
+-- Links de "Esqueci minha senha" (v26).
+CREATE TABLE IF NOT EXISTS password_resets (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0);

@@ -1640,7 +1640,7 @@ function googleConfigHtml(c) {
 }
 function usuariosTabHtml(c) {
   return `<div class="card"><h2>Usuários</h2><div class="table-scroll"><table><thead><tr><th>Nome</th><th>Email</th><th>Perfil</th><th>Status</th><th></th></tr></thead><tbody>
-    ${S.users.map(x => `<tr><td>${h(x.name)}</td><td>${h(x.email)}</td><td>${c && S.profiles.length && x.id !== S.me.id ? `<select data-change="setUserProfile" data-id="${h(x.id)}" aria-label="Perfil de ${h(x.name)}">${S.profiles.map(p => `<option value="${h(p.id)}" ${p.id === x.profileId ? 'selected' : ''}>${h(p.name)}</option>`).join('')}</select>` : h(x.profileName)}</td><td><span class="badge ${x.active ? 'b-ok' : ''}">${x.active ? 'Ativo' : 'Inativo'}</span></td><td>${c ? `<button class="btn sm" data-act="toggleAviso" data-id="${h(x.id)}" data-v="${x.notifyChamados ? '0' : '1'}">${x.notifyChamados ? 'Aviso: sim' : 'Aviso: não'}</button> ` : ''}${c && x.id !== S.me.id ? `<button class="btn sm" data-act="toggleUser" data-id="${h(x.id)}" data-v="${x.active ? '0' : '1'}">${x.active ? 'Desativar' : 'Reativar'}</button> ` : ''}${c && x.id !== S.me.id ? `<button class="btn sm" data-act="excluirUsuario" data-id="${h(x.id)}" data-name="${h(x.name)}">${ic('trash')} Excluir</button>` : ''}</td></tr>`).join('')}
+    ${S.users.map(x => `<tr><td>${h(x.name)}</td><td>${h(x.email)}</td><td>${c && S.profiles.length && x.id !== S.me.id ? `<select data-change="setUserProfile" data-id="${h(x.id)}" aria-label="Perfil de ${h(x.name)}">${S.profiles.map(p => `<option value="${h(p.id)}" ${p.id === x.profileId ? 'selected' : ''}>${h(p.name)}</option>`).join('')}</select>` : h(x.profileName)}</td><td><span class="badge ${x.active ? 'b-ok' : ''}">${x.active ? 'Ativo' : 'Inativo'}</span></td><td>${c ? `<button class="btn sm" data-act="toggleAviso" data-id="${h(x.id)}" data-v="${x.notifyChamados ? '0' : '1'}">${x.notifyChamados ? 'Aviso: sim' : 'Aviso: não'}</button> ` : ''}${c && x.id !== S.me.id ? `<button class="btn sm" data-act="senhaUsuario" data-id="${h(x.id)}" data-name="${h(x.name)}">Nova senha</button> ` : ''}${c && x.id !== S.me.id ? `<button class="btn sm" data-act="toggleUser" data-id="${h(x.id)}" data-v="${x.active ? '0' : '1'}">${x.active ? 'Desativar' : 'Reativar'}</button> ` : ''}${c && x.id !== S.me.id ? `<button class="btn sm" data-act="excluirUsuario" data-id="${h(x.id)}" data-name="${h(x.name)}">${ic('trash')} Excluir</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div></div>
     ${c ? `<div class="card"><h2>Novo perfil de usuário</h2>
       <form class="grid2" data-form="user">
@@ -1992,9 +1992,32 @@ function renderLogin() {
       <label>Senha<input type="password" name="password" required autocomplete="current-password"></label>
       <p id="login-err" role="alert" style="color:var(--danger);margin:0;min-height:1em;font-size:13px"></p>
       <button class="btn primary" type="submit" style="justify-content:center;padding:11px 15px">Entrar</button>
+      <button class="btn ghost" type="button" data-act="esqueciSenha" style="justify-content:center">Esqueci minha senha</button>
     </form></div>
     <p class="login-foot">Soluções Omega · ATENDA</p></div></div>`;
   document.title = 'ATENDA — Entrar';
+}
+// Tela pública: "Esqueci minha senha" (pede o e-mail) ou criar a nova senha pelo link recebido (?redefinir=...).
+function renderSenhaPublica(modo, token) {
+  renderLogin();
+  const card = $('.login .card'); if (!card) return;
+  card.innerHTML = modo === 'esqueci'
+    ? `<h1>Esqueci minha senha</h1><p class="sub" style="margin-bottom:18px">Informe o e-mail de login. Enviaremos um link para você criar uma nova senha.</p>
+      <form class="stack" data-form="esqueci">
+        <label>Email<input type="email" name="email" required autocomplete="username" placeholder="voce@empresa.com.br"></label>
+        <p id="login-err" role="alert" style="margin:0;min-height:1em;font-size:13px"></p>
+        <button class="btn primary" type="submit" style="justify-content:center;padding:11px 15px">Enviar link</button>
+        <button class="btn ghost" type="button" data-act="voltarLogin" style="justify-content:center">Voltar para o login</button>
+      </form>`
+    : `<h1>Criar nova senha</h1><p class="sub" style="margin-bottom:18px">Escolha uma senha com pelo menos 8 caracteres.</p>
+      <form class="stack" data-form="redefinir" data-token="${h(token)}">
+        <label>Nova senha<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+        <label>Repita a nova senha<input type="password" name="password2" required minlength="8" autocomplete="new-password"></label>
+        <p id="login-err" role="alert" style="margin:0;min-height:1em;font-size:13px"></p>
+        <button class="btn primary" type="submit" style="justify-content:center;padding:11px 15px">Salvar nova senha</button>
+        <button class="btn ghost" type="button" data-act="voltarLogin" style="justify-content:center">Voltar para o login</button>
+      </form>`;
+  document.title = 'ATENDA — Senha';
 }
 const navOk = k => tela(k) && (k !== 'colaboradores' || can('configure'));
 function renderNav() {
@@ -2028,6 +2051,7 @@ function renderNav() {
           <div style="padding:8px 10px 10px;border-bottom:1px solid var(--border);margin-bottom:6px"><b style="display:block">${h(S.me.name)}</b><span class="muted">Nível de acesso: ${h(S.me.profileName)}</span></div>
           ${tela('config') ? `<a href="#/config">${ic('user')} Meu perfil e configurações</a>` : ''}
           ${tela('avisos') ? `<a href="#/avisos">${ic('avisos')} Avisos</a>` : ''}
+          <a href="#" data-act="minhaSenha">${ic('user')} Alterar minha senha</a>
         </div></details>
       <button class="iconbtn" data-act="logout" aria-label="Sair" title="Sair">${ic('logout')}</button>
     </div>`;
@@ -2066,6 +2090,19 @@ function render() {
 
 /* ==================== Ações ==================== */
 const FORMS = {
+  async minhaSenha(f) {
+    const d = Object.fromEntries(new FormData(f));
+    if (d.password !== d.password2) throw new Error('As duas senhas novas não são iguais.');
+    await api('POST', '/api/me/password', {current: d.current, password: d.password});
+    MODAL = null;
+    return 'Senha alterada.';
+  },
+  async senhaUsuario(f) {
+    const d = Object.fromEntries(new FormData(f));
+    await api('PATCH', `/api/users/${f.dataset.id}`, {password: d.password});
+    MODAL = null;
+    return 'Nova senha salva.';
+  },
   async epi(f) {
     const c = $('#sig-pad');
     if (!c || c.dataset.signed !== '1') throw new Error('Desenhe a assinatura do técnico antes de salvar.');
@@ -2596,6 +2633,21 @@ const ACTS = {
     return act(() => api('POST', `/api/notifications/${el.dataset.id}/read`, {}).then(() => null));
   },
   readAll() { return act(() => api('POST', '/api/notifications/read-all', {}).then(() => 'Avisos marcados como lidos.')); },
+  esqueciSenha() { renderSenhaPublica('esqueci'); },
+  voltarLogin() { history.replaceState(null, '', '/'); renderLogin(); },
+  minhaSenha() {
+    openModal('Alterar minha senha', `<form class="stack" data-form="minhaSenha">
+      <label>Senha atual<input type="password" name="current" required autocomplete="current-password"></label>
+      <label>Nova senha (mínimo 8 caracteres)<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+      <label>Repita a nova senha<input type="password" name="password2" required minlength="8" autocomplete="new-password"></label>
+      <div class="actions end"><button class="btn ghost" type="button" data-act="closeModal">Cancelar</button><button class="btn primary" type="submit">Salvar senha</button></div></form>`);
+  },
+  senhaUsuario(el) {
+    openModal('Nova senha para ' + el.dataset.name, `<form class="stack" data-form="senhaUsuario" data-id="${h(el.dataset.id)}">
+      <p class="muted" style="margin:0">A pessoa será desconectada e passará a entrar com esta senha. Passe a senha para ela por um canal seguro e peça que troque em "Alterar minha senha".</p>
+      <label>Nova senha (mínimo 8 caracteres)<input type="text" name="password" required minlength="8" autocomplete="off"></label>
+      <div class="actions end"><button class="btn ghost" type="button" data-act="closeModal">Cancelar</button><button class="btn primary" type="submit">Salvar senha</button></div></form>`);
+  },
   toggleUser(el) {
     const active = el.dataset.v === '1';
     return act(() => api('PATCH', `/api/users/${el.dataset.id}`, {active}).then(() => active ? 'Usuário reativado.' : 'Usuário desativado.'));
@@ -2664,6 +2716,17 @@ document.addEventListener('submit', e => {
       .catch(err => { btn.classList.remove('loading'); const el = $('#login-err'); if (el) el.textContent = err.message; });
     return;
   }
+  if (k === 'esqueci' || k === 'redefinir') {
+    const btn = f.querySelector('button[type=submit]'); const el = $('#login-err');
+    if (k === 'redefinir' && f.elements.password.value !== f.elements.password2.value) { el.style.color = 'var(--danger)'; el.textContent = 'As duas senhas não são iguais.'; return; }
+    btn.classList.add('loading');
+    const p = k === 'esqueci'
+      ? api('POST', '/api/password/forgot', {email: f.elements.email.value}).then(r => r.message)
+      : api('POST', '/api/password/reset', {token: f.dataset.token, password: f.elements.password.value}).then(() => 'Senha criada! Volte para o login e entre com a nova senha.');
+    p.then(msg => { btn.classList.remove('loading'); el.style.color = 'var(--ok, #16a34a)'; el.textContent = msg; if (k === 'redefinir') { btn.disabled = true; history.replaceState(null, '', '/'); } })
+     .catch(err => { btn.classList.remove('loading'); el.style.color = 'var(--danger)'; el.textContent = err.message; });
+    return;
+  }
   if (k === 'gen' || k === 'filter') { FORMS.gen(f); render(); return; }
   act(() => FORMS[k](f, e.submitter), e.submitter || f.querySelector('button[type=submit]'));
 });
@@ -2684,6 +2747,7 @@ document.addEventListener('click', e => {
     return;
   }
   const fn = ACTS[el.dataset.act]; if (!fn) return;
+  if (el.tagName === 'A') e.preventDefault();
   if (el.dataset.act === 'csvTickets' || el.dataset.act === 'csvReport' || el.dataset.act === 'printReport') { fn(el); return; }
   const r = fn(el);
   if (r && typeof r.then === 'function') r.catch(err => toast(err.message, true));
@@ -2752,6 +2816,8 @@ document.addEventListener('focusout', () => $('#tip').classList.remove('show'));
 window.addEventListener('hashchange', () => { if (S) render(); });
 
 (async function boot() {
+  const tokenSenha = new URLSearchParams(location.search).get('redefinir');
+  if (tokenSenha) { renderSenhaPublica('redefinir', tokenSenha); return; }
   try { await refresh(); if (!location.hash) location.hash = '#/dashboard'; render(); }
   catch (e) { renderLogin(); }
 })();

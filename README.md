@@ -44,6 +44,7 @@ atenda-gratis/
 ├── migracao-v23.sql      # Viagens ida e volta + EPIs (tipos, entregas com certificado) e exames (rodar uma vez)
 ├── migracao-v24.sql      # nome do remetente do e-mail (Balança Omega), botão "Enviar por e-mail" no relatório validado e visita de vários dias em UM agendamento só (rodar uma vez)
 ├── migracao-v25.sql      # remove os colaboradores e chamados fictícios de demonstração (Ana Martins, Paula Souza etc.) (rodar uma vez)
+├── migracao-v26.sql      # senhas: tabela dos links de "Esqueci minha senha" (opcional: o sistema cria sozinho)
 ├── scripts/hash-password.mjs  # gera hash para trocar senhas
 ├── wrangler.toml         # configuração do Worker e do banco
 └── package.json
@@ -383,6 +384,7 @@ npx wrangler d1 execute atenda --remote --file=migracao-v22.sql
 npx wrangler d1 execute atenda --remote --file=migracao-v23.sql
 npx wrangler d1 execute atenda --remote --file=migracao-v24.sql
 npx wrangler d1 execute atenda --remote --file=migracao-v25.sql
+npx wrangler d1 execute atenda --remote --file=migracao-v26.sql
 ```
 
 No Cloudflare, pelo console do D1 (aba Console), cole o conteúdo de cada arquivo de migração (na ordem) e execute.

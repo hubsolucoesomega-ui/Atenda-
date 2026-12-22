@@ -2,7 +2,7 @@ name = "atenda"
 main = "src/worker.js"
 compatibility_date = "2025-09-01"
 
-# Endereço próprio do ATENDA
+# Endereço próprio do ATENDA (o domínio solucoesomega.com.br precisa estar ativo nesta conta da Cloudflare).
 routes = [
   { pattern = "atenda.solucoesomega.com.br", custom_domain = true }
 ]

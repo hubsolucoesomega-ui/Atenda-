@@ -1245,6 +1245,65 @@ async function deleteUser(env, requestingUser, id) {
     env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id)
   ]);
 }
+/* ==================== Senhas: alterar, redefinir pelo gestor, esqueci minha senha ==================== */
+async function setUserPassword(env, id, password) {
+  password = String(password || '');
+  if (password.length < 8) fail(400, 'A senha precisa ter pelo menos 8 caracteres.');
+  if (password.length > 200) fail(400, 'Senha longa demais.');
+  const res = await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(await hashPassword(password), id).run();
+  if (!res.meta.changes) fail(404, 'Usuário não encontrado.');
+}
+// A própria pessoa troca a senha (precisa da atual). Outras sessões dela são encerradas; a atual continua.
+async function changeOwnPassword(req, env, user, b) {
+  const row = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first();
+  if (!row || !(await verifyPassword(String(b.current || ''), row.password_hash))) fail(400, 'A senha atual está incorreta.');
+  await setUserPassword(env, user.id, b.password);
+  const tok = getCookie(req, COOKIE) || '';
+  await env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?').bind(user.id, await sha256hex(tok)).run();
+}
+const RESET_MS = 60 * 60 * 1000; // link de redefinição vale 1 hora
+async function ensureResetTable(env) {
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS password_resets (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0)').run();
+}
+// Sempre responde a mesma frase, exista ou não o e-mail, para não revelar quem tem cadastro.
+async function forgotPassword(env, url, b) {
+  const email = String(b.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Informe um e-mail válido.');
+  const msg = 'Se este e-mail estiver cadastrado, enviamos um link para criar uma nova senha. Confira a caixa de entrada e o spam. O link vale por 1 hora.';
+  const user = await env.DB.prepare('SELECT id, name, email, active FROM users WHERE email = ?').bind(email).first();
+  if (!user || !user.active) return msg;
+  await ensureResetTable(env);
+  const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM password_resets WHERE user_id = ? AND created_at > ?').bind(user.id, Date.now() - 2 * 60 * 1000).first();
+  if (recent && recent.n) return msg; // evita vários e-mails seguidos
+  const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM password_resets WHERE expires_at < ? OR user_id = ?').bind(Date.now(), user.id),
+    env.DB.prepare('INSERT INTO password_resets (token_hash, user_id, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)').bind(await sha256hex(token), user.id, Date.now() + RESET_MS, Date.now())
+  ]);
+  const link = `${url.origin}/?redefinir=${token}`;
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111">
+    <p>Olá, ${escHtml(user.name)}.</p>
+    <p>Recebemos um pedido para criar uma nova senha no ATENDA.</p>
+    <p><a href="${link}" style="display:inline-block;background:#7c3aed;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">Criar nova senha</a></p>
+    <p style="color:#667">O link vale por 1 hora e só pode ser usado uma vez. Se você não pediu, ignore este e-mail: sua senha atual continua valendo.</p></div>`;
+  try { await sendRawEmail(env, user.email, 'ATENDA: criar nova senha', html); }
+  catch { fail(503, 'Não foi possível enviar o e-mail agora. Peça a um gestor para redefinir sua senha em Configurações > Usuários.'); }
+  return msg;
+}
+async function resetPassword(env, b) {
+  const token = String(b.token || '');
+  if (token.length < 20) fail(400, 'Link inválido. Peça um novo em "Esqueci minha senha".');
+  await ensureResetTable(env);
+  const th = await sha256hex(token);
+  const r = await env.DB.prepare('SELECT user_id, expires_at, used FROM password_resets WHERE token_hash = ?').bind(th).first();
+  if (!r || r.used || r.expires_at < Date.now()) fail(400, 'Este link expirou ou já foi usado. Peça um novo em "Esqueci minha senha".');
+  await setUserPassword(env, r.user_id, b.password);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE password_resets SET used = 1 WHERE token_hash = ?').bind(th),
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(r.user_id)
+  ]);
+}
+
 async function getProfile(env, id) {
   const p = id ? await env.DB.prepare('SELECT * FROM profiles WHERE id = ?').bind(String(id)).first() : null;
   if (!p) fail(400, 'Escolha o perfil de acesso.');
@@ -1898,6 +1957,8 @@ async function route(req, env, url) {
   const method = req.method, path = url.pathname;
   if (method === 'POST' && path === '/api/login') return login(req, env);
   if (method === 'POST' && path === '/api/logout') return logout(req, env);
+  if (method === 'POST' && path === '/api/password/forgot') return json({message: await forgotPassword(env, url, await body(req))});
+  if (method === 'POST' && path === '/api/password/reset') { await resetPassword(env, await body(req)); return ok(); }
   if (path.startsWith('/api/public/')) return publicRoute(req, env, url);
   // Callback do OAuth do Google: chega por um redirect de fora, sem o cookie de sessão do ATENDA
   // garantido — por isso a validação usa o "state" guardado em google_config, não o login.
@@ -1984,6 +2045,8 @@ async function route(req, env, url) {
   if (seg[0] === 'employees' && seg[1] && seg[2] === 'documents' && method === 'POST') { need(user, 'configure'); await addEmployeeItem(env, seg[1], 'doc', b); return ok(201); }
   if (seg[0] === 'employee-items' && seg[1] && seg[2] && method === 'PATCH') { need(user, 'configure'); await patchDocument(env, seg[1], seg[2], b); return ok(); }
   if (seg[0] === 'employee-items' && seg[1] && seg[2] && method === 'DELETE') { need(user, 'configure'); await deleteEmployeeItem(env, seg[1], seg[2]); return ok(); }
+  // A própria pessoa troca a senha (qualquer perfil).
+  if (seg[0] === 'me' && seg[1] === 'password' && method === 'POST') { await changeOwnPassword(req, env, user, b); return ok(); }
   // Avisos do próprio usuário.
   if (seg[0] === 'notifications' && seg[1] === 'read-all' && method === 'POST') { await readNotifications(env, user, null); return ok(); }
   if (seg[0] === 'notifications' && seg[1] && seg[2] === 'read' && method === 'POST') { await readNotifications(env, user, seg[1]); return ok(); }
@@ -1995,6 +2058,12 @@ async function route(req, env, url) {
   if (seg[0] === 'profiles' && seg[1] && method === 'DELETE') { need(user, 'configure'); await deleteProfile(env, seg[1]); return ok(); }
   if (seg[0] === 'users' && seg[1] && method === 'PATCH') {
     need(user, 'configure');
+    // Gestor define uma nova senha para outra pessoa: a pessoa é desconectada e entra com a senha nova.
+    if (b.password !== undefined) {
+      await setUserPassword(env, seg[1], b.password);
+      if (seg[1] !== user.id) await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(seg[1]).run();
+      return ok();
+    }
     if (b.profileId !== undefined) {
       if (seg[1] === user.id) fail(400, 'Você não pode trocar o próprio perfil.');
       const pr = await getProfile(env, b.profileId);
