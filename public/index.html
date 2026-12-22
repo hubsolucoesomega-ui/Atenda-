@@ -1245,7 +1245,7 @@ function agendaTicketHtml(t) {
   return `<div class="card"><h2>Agenda deste chamado</h2>
     ${items.length ? items.map(a => `<div class="cardk" style="display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;align-items:center">
       <div><strong>${visitaQuando(a)} · ${h(a.time)} · ${h(a.taskType)}</strong><div class="muted">${h(a.technician)} · ${h(a.address || 'Sem endereço')}</div>
-        ${googleAutoOn() ? '<div class="muted" style="margin-top:6px;font-size:12.5px">✓ Evento criado automaticamente no Google Agenda (convite enviado ao técnico).</div>' : `<a class="btn sm" style="margin-top:6px" target="_blank" rel="noopener" href="${h(googleAgendaUrl(a, t))}">Adicionar ao Google Agenda</a><div class="muted" style="font-size:12.5px">Para criar o evento sozinho, conecte o Google em Configurações → Integrações.</div>`}
+        ${googleAutoOn() ? '<div class="muted" style="margin-top:6px;font-size:12.5px">✓ Evento criado automaticamente no Google Agenda (convite para o técnico e para quem está em Avisos de visita).</div>' : `<a class="btn sm" style="margin-top:6px" target="_blank" rel="noopener" href="${h(googleAgendaUrl(a, t))}">Adicionar ao Google Agenda</a><div class="muted" style="font-size:12.5px">Para criar o evento sozinho, conecte o Google em Configurações → Integrações.</div>`}
         ${techContactHtml(a, t)}</div>
       <select data-change="agendaStatus" data-id="${h(a.id)}" aria-label="Status do agendamento" ${can('receive') ? '' : 'disabled'}>${selectOpts(AGENDA_STATUS, a.status)}</select></div>`).join('') : '<div class="muted">Nenhuma visita agendada.</div>'}
     ${can('receive') && !t.archived && t.status !== 'Resolvido' ? `<h3>Agendar visita</h3><form class="stack" data-form="agenda" data-id="${t.id}">${agendaFieldsHtml('a_', t.agent)}<div class="actions"><button class="btn primary" type="submit">Agendar</button></div></form>` : ''}
@@ -1598,7 +1598,7 @@ function integracoesTabHtml(c) {
     </div>
     ${aiConfigHtml(c)}
     ${emailConfigHtml(c)}
-    ${googleConfigHtml(c)}`;
+    ${googleConfigHtml(c)}${visitNotifyHtml(c)}`;
 }
 function emailConfigHtml(c) {
   const e = S.email || {configured: false, enabled: false, fromEmail: '', fromName: '', lastTest: ''};
@@ -1644,6 +1644,18 @@ function googleConfigHtml(c) {
       <button class="btn primary" data-act="googleConnect" ${g.configured ? '' : 'disabled'}>${ic('link')} Conectar com o Google</button>
       ${g.enabled ? `<button class="btn" data-act="googleDisconnect">Desconectar</button>` : ''}
     </div>` : '<p class="muted">Só o gestor configura a integração com o Google.</p>'}
+    </div>`;
+}
+function visitNotifyHtml(c) {
+  const v = S.visitNotify || {managers: '', rh: ''};
+  return `<div class="card"><h2>Avisos de visita</h2>
+    <p class="muted" style="margin-top:0">O técnico do chamado sempre é avisado. Aqui você define quem mais recebe o convite de <strong>todas</strong> as visitas. O RH recebe também um e-mail com a situação dos EPIs, exames e documentos do técnico.</p>
+    ${c ? `<form class="grid2" data-form="visitNotify">
+      <label>Gestão (e-mail)<input name="managers" value="${h(v.managers)}" maxlength="1000" placeholder="michele.camargo@balancaomega.com.br"></label>
+      <label>RH (e-mail)<input name="rh" value="${h(v.rh)}" maxlength="1000" placeholder="rh@empresa.com.br"></label>
+      <span class="muted" style="grid-column:1/-1;font-size:12px">Para mais de um e-mail, separe por vírgula.</span>
+      <button class="btn primary" type="submit">Salvar avisos</button>
+    </form>` : '<p class="muted">Só o gestor configura os avisos.</p>'}
     </div>`;
 }
 function usuariosTabHtml(c) {
@@ -2293,6 +2305,11 @@ const FORMS = {
     const d = Object.fromEntries(new FormData(f));
     await api('PUT', '/api/email', {apiKey: d.apiKey || '__manter__', fromEmail: d.fromEmail, fromName: d.fromName, replyTo: d.replyTo, enabled: !!f.elements.enabled.checked});
     return 'Configuração de e-mail salva.';
+  },
+  async visitNotify(f) {
+    const d = Object.fromEntries(new FormData(f));
+    await api('PUT', '/api/visit-notify', {managers: d.managers, rh: d.rh});
+    return 'Avisos de visita salvos.';
   },
   async googleConfig(f) {
     const d = Object.fromEntries(new FormData(f));

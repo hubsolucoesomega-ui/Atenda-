@@ -378,7 +378,7 @@ function screensFor(seg) {
   if (s === 'ai') return seg[1] === 'analyze-tickets' ? ['analise'] : ['config'];
   if (s === 'guides') return ['analise', 'config', 'novo', 'chamados'];
   if (s === 'email') return ['config'];
-  if (s === 'google') return ['config'];
+  if (s === 'google' || s === 'visit-notify') return ['config'];
   if (s === 'epis' || s === 'exams' || s === 'epi-types') return ['rh'];
   return null;
 }
@@ -473,6 +473,7 @@ async function loadStateBase(env, user) {
     const g = await db.prepare('SELECT * FROM google_config WHERE id = 1').first();
     if (g) google = {configured: !!(g.client_id && g.client_secret), enabled: !!g.enabled, clientId: g.client_id || '', calendarId: g.calendar_id || 'primary', lastSync: g.last_sync_text || ''};
   } catch { /* migração v22 ainda não aplicada */ }
+  const visitNotify = await getVisitNotify(env);
   // Contato do técnico: e-mail vem do usuário; telefone vem do colaborador vinculado ao usuário (ou de mesmo nome).
   const techContacts = {};
   for (const u of users) techContacts[u.name] = {email: u.email || '', phone: ''};
@@ -591,7 +592,7 @@ async function loadStateBase(env, user) {
       issRate: n.iss_rate, base: n.base, iss: n.iss, net: n.net, items: JSON.parse(n.items_json),
       omieNfseNumber: n.omie_nfse_number || '', omieNfseStatus: n.omie_nfse_status || ''
     })),
-    omie, ai, guides, email, google, techContacts, rhData
+    omie, ai, guides, email, google, visitNotify, techContacts, rhData
   };
 }
 
@@ -795,9 +796,107 @@ async function addAgenda(env, user, ticketId, a) {
   const fmt = iso => iso.split('-').reverse().join('/');
   const quando = dateTo ? `de ${fmt(v.date)} a ${fmt(dateTo)}` : `para ${fmt(v.date)}`;
   await postMessage(env, ticketId, 'Sistema', `${v.taskType} agendada ${quando} às ${v.time} com ${v.technician} (por ${user.name}).`, {system: true});
-  await syncGoogleCalendar(env, id);
-  await emailTechnicianVisit(env, {ticketId, title: t.title, client: t.client_company, taskType: v.taskType, date: v.date, dateTo, time: v.time, technician: v.technician, address});
+  const noGoogle = await syncGoogleCalendar(env, id);
+  const visita = {ticketId, title: t.title, client: t.client_company, taskType: v.taskType, date: v.date, dateTo, time: v.time, technician: v.technician, address};
+  await emailTechnicianVisit(env, visita);
+  // A gestora recebe o convite do Google; se ele não saiu, recebe o aviso por e-mail.
+  if (!noGoogle) await emailManagersVisit(env, visita);
+  await notifyRhVisit(env, visita);
   return id;
+}
+function visitHtml(d, extra = '') {
+  const fmt = iso => iso.split('-').reverse().join('/');
+  const quando = d.dateTo ? `de ${fmt(d.date)} a ${fmt(d.dateTo)}, a partir das ${d.time}` : `em ${fmt(d.date)} às ${d.time}`;
+  return `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111">
+    <h2 style="margin:0 0 8px">Visita agendada · Chamado #${d.ticketId}</h2>
+    <p style="margin:0 0 4px"><strong>${escHtml(d.taskType)}</strong> ${escHtml(quando)}</p>
+    <p style="margin:0 0 4px">Técnico: ${escHtml(d.technician)}</p>
+    <p style="margin:0 0 4px">Cliente: ${escHtml(d.client)}</p>
+    <p style="margin:0 0 4px">Chamado: ${escHtml(d.title)}</p>
+    <p style="margin:0">Endereço: ${escHtml(d.address || 'endereço do cliente')}</p>${extra}</div>`;
+}
+/* Quem é avisado em TODA visita, além do técnico: gestora e RH (Configurações → Integrações). */
+const VISIT_MANAGERS_DEFAULT = 'michele.camargo@balancaomega.com.br';
+const splitEmails = s => [...new Set(String(s || '').toLowerCase().split(/[\s,;]+/).filter(Boolean))];
+async function getVisitNotify(env) {
+  try {
+    const r = await env.DB.prepare('SELECT managers, rh FROM visit_notify WHERE id = 1').first();
+    if (r) return {managers: r.managers, rh: r.rh};
+  } catch { /* tabela criada no primeiro salvamento */ }
+  return {managers: VISIT_MANAGERS_DEFAULT, rh: ''};
+}
+async function saveVisitNotify(env, b) {
+  const clean = (v, label) => {
+    const list = splitEmails(v);
+    if (list.length > 10) fail(400, `${label}: limite de 10 e-mails.`);
+    for (const e of list) if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > 255) fail(400, `${label}: e-mail inválido (${e.slice(0, 60)}).`);
+    return list.join(', ');
+  };
+  const managers = clean(b.managers, 'Gestão'), rh = clean(b.rh, 'RH');
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS visit_notify (id INTEGER PRIMARY KEY CHECK (id = 1), managers TEXT NOT NULL DEFAULT '', rh TEXT NOT NULL DEFAULT '')").run();
+  await env.DB.prepare('INSERT INTO visit_notify (id, managers, rh) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET managers = excluded.managers, rh = excluded.rh').bind(managers, rh).run();
+}
+async function emailManagersVisit(env, d) {
+  try {
+    const to = splitEmails((await getVisitNotify(env)).managers);
+    if (to.length) await sendRawEmail(env, to, `Visita agendada · Chamado #${d.ticketId}`, visitHtml(d));
+  } catch { /* e-mail não configurado ou falhou: o agendamento segue normal */ }
+}
+// Situação de EPIs, exames e documentos do técnico até o fim da visita. Vai só para o RH, nunca para o evento da agenda.
+async function technicianSafety(env, technician, until) {
+  const all = async (sql, ...p) => { try { return (await env.DB.prepare(sql).bind(...p).all()).results; } catch { return []; } };
+  const doTecnico = '(SELECT id FROM employees WHERE active = 1 AND (name = ? OR user_id IN (SELECT id FROM users WHERE name = ?)))';
+  const fmt = iso => iso.split('-').reverse().join('/');
+  const hoje = hojeIso();
+  // Uma linha por item: vale o registro com vencimento mais distante (sem vencimento = não vence).
+  const resumo = rows => {
+    const best = new Map();
+    for (const x of rows) {
+      const k = x.name.trim().toLowerCase(), cur = best.get(k);
+      if (!cur || (cur.exp && (!x.exp || x.exp > cur.exp))) best.set(k, x);
+    }
+    return [...best.values()].map(x => {
+      if (x.pendente) return {name: x.name, ok: false, text: 'documento pendente'};
+      if (!x.exp) return {name: x.name, ok: true, text: 'sem vencimento informado'};
+      if (x.exp < hoje) return {name: x.name, ok: false, text: `VENCIDO em ${fmt(x.exp)}`};
+      if (x.exp < until) return {name: x.name, ok: false, text: `vence em ${fmt(x.exp)}, antes do fim da visita`};
+      return {name: x.name, ok: true, text: `válido até ${fmt(x.exp)}`};
+    });
+  };
+  const epis = resumo([
+    ...await all("SELECT epi_type AS name, expires_on AS exp FROM epi_items WHERE technician = ? AND status = 'Entregue'", technician),
+    ...await all(`SELECT name, expires_on AS exp FROM employee_epis WHERE employee_id IN ${doTecnico}`, technician, technician)
+  ]);
+  const exames = resumo([
+    ...await all('SELECT exam_type AS name, expires_on AS exp FROM exam_records WHERE technician = ?', technician),
+    ...await all(`SELECT name, expires_on AS exp FROM employee_exams WHERE employee_id IN ${doTecnico}`, technician, technician)
+  ]);
+  const docs = resumo((await all(`SELECT name, expires_on AS exp, status FROM employee_documents WHERE employee_id IN ${doTecnico}`, technician, technician))
+    .map(x => ({name: x.name, exp: x.exp, pendente: x.status === 'Pendente'})));
+  const grupos = [['EPIs', epis], ['Exames', exames], ['Documentos', docs]];
+  return {grupos, pendencias: grupos.reduce((n, [, l]) => n + (l.length ? l.filter(x => !x.ok).length : 1), 0)};
+}
+// RH: aviso no sininho para quem tem a tela de RH e e-mail com a conferência do técnico.
+async function notifyRhVisit(env, d) {
+  try {
+    const s = await technicianSafety(env, d.technician, d.dateTo || d.date);
+    const situacao = s.pendencias ? `${s.pendencias} ponto(s) para conferir` : 'tudo em dia';
+    try {
+      const rh = (await env.DB.prepare(
+        `SELECT u.id FROM users u LEFT JOIN profiles p ON p.id = u.profile_id
+         WHERE u.active = 1 AND ((p.id IS NOT NULL AND p.screens LIKE '%"rh"%') OR (p.id IS NULL AND u.role = 'gestor'))`
+      ).all()).results;
+      await notifyUsers(env, rh.map(x => x.id), `Conferir EPIs e documentos · ${d.technician}`,
+        `Visita do chamado #${d.ticketId} em ${d.date.split('-').reverse().join('/')} · ${situacao}`, '#/rh', `rhvisita:${d.ticketId}:${Date.now()}`);
+    } catch { /* perfis ou avisos indisponíveis: segue para o e-mail */ }
+    const to = splitEmails((await getVisitNotify(env)).rh);
+    if (!to.length) return;
+    const lista = s.grupos.map(([nome, itens]) => `<h3 style="margin:14px 0 4px;font-size:14px">${nome}</h3>` + (itens.length
+      ? `<ul style="margin:0;padding-left:18px">${itens.map(x => `<li style="color:${x.ok ? '#111' : '#b42318'}">${escHtml(x.name)}: ${escHtml(x.text)}</li>`).join('')}</ul>`
+      : '<p style="margin:0;color:#b42318">Nenhum registro no ATENDA.</p>')).join('');
+    await sendRawEmail(env, to, `Conferir EPIs e documentos · ${String(d.technician).replace(/[\r\n]/g, ' ')} · Chamado #${d.ticketId}`,
+      visitHtml(d, `<h2 style="margin:20px 0 0;font-size:16px">Conferência do técnico: ${situacao}</h2>${lista}`));
+  } catch { /* o aviso ao RH nunca impede o agendamento */ }
 }
 // Avisa o técnico por e-mail, automaticamente, quando a visita é agendada (se o envio de e-mail estiver ativo e ele tiver e-mail).
 async function emailTechnicianVisit(env, d) {
@@ -806,15 +905,7 @@ async function emailTechnicianVisit(env, d) {
     let to = u && u.email ? u.email : '';
     if (!to) { const e = await env.DB.prepare('SELECT email FROM employees WHERE name = ? AND active = 1').bind(d.technician).first(); to = e && e.email ? e.email : ''; }
     if (!to) return;
-    const fmt = iso => iso.split('-').reverse().join('/');
-    const quando = d.dateTo ? `de ${fmt(d.date)} a ${fmt(d.dateTo)}, a partir das ${d.time}` : `em ${fmt(d.date)} às ${d.time}`;
-    const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111">
-      <h2 style="margin:0 0 8px">Visita agendada · Chamado #${d.ticketId}</h2>
-      <p style="margin:0 0 4px"><strong>${escHtml(d.taskType)}</strong> ${escHtml(quando)}</p>
-      <p style="margin:0 0 4px">Cliente: ${escHtml(d.client)}</p>
-      <p style="margin:0 0 4px">Chamado: ${escHtml(d.title)}</p>
-      <p style="margin:0">Endereço: ${escHtml(d.address || 'endereço do cliente')}</p></div>`;
-    await sendRawEmail(env, to, `Visita agendada · Chamado #${d.ticketId}`, html);
+    await sendRawEmail(env, to, `Visita agendada · Chamado #${d.ticketId}`, visitHtml(d));
   } catch { /* e-mail não configurado ou falhou: o agendamento segue normal */ }
 }
 function diasIntervalo(de, ate) {
@@ -907,6 +998,9 @@ async function patchTicket(env, user, id, b) {
       for (const ag of abertas) {
         await env.DB.prepare('UPDATE agenda_items SET technician = ? WHERE id = ?').bind(agent, ag.id).run();
         await syncGoogleCalendar(env, ag.id);
+        // Trocou o técnico: o RH confere os EPIs e documentos do novo.
+        const v = await env.DB.prepare('SELECT a.*, t.title, t.client_company FROM agenda_items a JOIN tickets t ON t.id = a.ticket_id WHERE a.id = ?').bind(ag.id).first();
+        await notifyRhVisit(env, {ticketId: id, title: v.title, client: v.client_company, taskType: v.task_type, date: v.scheduled_date, dateTo: v.scheduled_to || '', time: v.scheduled_time, technician: agent, address: v.address});
       }
     }
   }
@@ -1759,7 +1853,7 @@ async function sendRawEmail(env, to, subject, html) {
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {'content-type': 'application/json', authorization: `Bearer ${cfg.api_key}`},
-    body: JSON.stringify({from: cfg.from_name ? `${String(cfg.from_name).replace(/[<>"]/g, '')} <${cfg.from_email}>` : cfg.from_email, to: [to], reply_to: cfg.reply_to || cfg.from_email, subject, html})
+    body: JSON.stringify({from: cfg.from_name ? `${String(cfg.from_name).replace(/[<>"]/g, '')} <${cfg.from_email}>` : cfg.from_email, to: [].concat(to), reply_to: cfg.reply_to || cfg.from_email, subject, html})
   });
   const out = await res.json().catch(() => ({}));
   if (!res.ok) fail(502, `O envio de e-mail falhou: ${(out && out.message) || res.status}`);
@@ -1942,15 +2036,17 @@ async function syncGoogleCalendar(env, agendaId) {
     const multi = a.scheduled_to && a.scheduled_to > a.scheduled_date;
     const fim = multi ? new Date(new Date(a.scheduled_to + 'T00:00:00Z').getTime() + 86400000).toISOString().slice(0, 10) : '';
     const fmtBr = iso => iso.split('-').reverse().join('/');
-    // E-mail do técnico (cadastro do usuário) entra como convidado: ele recebe o convite no Google.
+    // E-mail do técnico (cadastro do usuário) entra como convidado, junto com a gestão e o RH: cada um recebe o convite no Google.
     const tech = await env.DB.prepare('SELECT email FROM users WHERE name = ? AND active = 1').bind(a.technician).first();
+    const avisos = await getVisitNotify(env);
+    const convidados = splitEmails([tech && tech.email, avisos.managers, avisos.rh].filter(Boolean).join(','));
     const event = {
       summary: `${a.task_type} · Chamado #${a.ticket_id}${a.status === 'Cancelada' ? ' [CANCELADA]' : ''}`,
       description: `${t ? t.title : ''} — ${t ? t.client_company : ''} · Técnico: ${a.technician} · ${multi ? `Período: ${fmtBr(a.scheduled_date)} a ${fmtBr(a.scheduled_to)} · ` : ''}Horário: ${a.scheduled_time} · Status: ${a.status}`,
       location: a.address || '',
       start: multi ? {date: a.scheduled_date} : {dateTime: startIso, timeZone: 'America/Sao_Paulo'},
       end: multi ? {date: fim} : {dateTime: endIso, timeZone: 'America/Sao_Paulo'},
-      attendees: tech && tech.email ? [{email: tech.email}] : []
+      attendees: convidados.map(email => ({email}))
     };
     const base = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(auth.calendarId)}/events`;
     const url = (a.google_event_id ? `${base}/${a.google_event_id}` : base) + '?sendUpdates=all';
@@ -1966,6 +2062,7 @@ async function syncGoogleCalendar(env, agendaId) {
     // Guarda o resultado para aparecer em Configurações → Integrações (ajuda a achar o motivo se o evento não for criado).
     const resumo = res.ok ? `Último evento criado em ${nowText()} (chamado #${a.ticket_id}).` : `Falha ao criar evento em ${nowText()}: ${(out.error && out.error.message) || res.status}`;
     await env.DB.prepare('UPDATE google_config SET last_sync_text = ? WHERE id = 1').bind(resumo).run();
+    return res.ok;
   } catch { /* integração com o Google indisponível no momento: o agendamento no ATENDA segue normal */ }
 }
 
@@ -2215,6 +2312,7 @@ async function route(req, env, url) {
   if (seg[0] === 'epis' && !seg[1] && method === 'POST') { needScreen(user, ['rh']); await saveEpiDelivery(env, user, b); return ok(); }
   if (seg[0] === 'epis' && seg[1] && method === 'PATCH') { needScreen(user, ['rh']); await patchEpiStatus(env, user, seg[1], b); return ok(); }
   if (seg[0] === 'exams' && !seg[1] && method === 'POST') { needScreen(user, ['rh']); await saveExam(env, user, b); return ok(); }
+  if (seg[0] === 'visit-notify' && method === 'PUT') { need(user, 'configure'); await saveVisitNotify(env, b); return ok(); }
   if (seg[0] === 'google' && !seg[1] && method === 'PUT') { need(user, 'configure'); await saveGoogleConfig(env, b); return ok(); }
   if (seg[0] === 'google' && seg[1] === 'disconnect' && method === 'POST') { need(user, 'configure'); await disconnectGoogle(env); return ok(); }
   if (path === '/api/fiscal' && method === 'PUT') { need(user, 'configure'); await putFiscal(env, b); return ok(); }
