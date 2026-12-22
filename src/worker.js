@@ -459,10 +459,10 @@ async function loadStateBase(env, user) {
     }));
   } catch { /* migração v20 ainda não aplicada */ }
   // E-mail ao cliente (tabela criada na migração v21): envia o relatório validado por e-mail.
-  let email = {configured: false, enabled: false, fromEmail: '', fromName: '', lastTest: ''};
+  let email = {configured: false, enabled: false, fromEmail: '', fromName: '', replyTo: '', lastTest: ''};
   try {
     const e = await db.prepare('SELECT * FROM email_config WHERE id = 1').first();
-    if (e) email = {configured: !!(e.api_key && e.from_email), enabled: !!e.enabled, fromEmail: e.from_email || '', fromName: e.from_name || '', lastTest: e.last_test_text || ''};
+    if (e) email = {configured: !!(e.api_key && e.from_email), enabled: !!e.enabled, fromEmail: e.from_email || '', fromName: e.from_name || '', replyTo: e.reply_to || '', lastTest: e.last_test_text || ''};
   } catch { /* migração v21 ainda não aplicada */ }
   // Google Agenda automática (tabela criada na migração v22): sincronização por OAuth.
   let google = {configured: false, enabled: false, clientId: '', calendarId: 'primary', lastSync: ''};
@@ -1686,7 +1686,7 @@ async function sendRawEmail(env, to, subject, html) {
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {'content-type': 'application/json', authorization: `Bearer ${cfg.api_key}`},
-    body: JSON.stringify({from: cfg.from_name ? `${String(cfg.from_name).replace(/[<>"]/g, '')} <${cfg.from_email}>` : cfg.from_email, to: [to], reply_to: cfg.from_email, subject, html})
+    body: JSON.stringify({from: cfg.from_name ? `${String(cfg.from_name).replace(/[<>"]/g, '')} <${cfg.from_email}>` : cfg.from_email, to: [to], reply_to: cfg.reply_to || cfg.from_email, subject, html})
   });
   const out = await res.json().catch(() => ({}));
   if (!res.ok) fail(502, `O envio de e-mail falhou: ${(out && out.message) || res.status}`);
@@ -1697,14 +1697,18 @@ async function saveEmailConfig(env, b) {
   const fromEmail = reqStr(b.fromEmail, 'E-mail remetente', 5, 255);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEmail)) fail(400, 'E-mail remetente inválido.');
   const fromName = optStr(b.fromName, 80, 'Nome do remetente');
+  const replyTo = optStr(b.replyTo, 255, 'Responder para');
+  if (replyTo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replyTo)) fail(400, 'E-mail de "Responder para" inválido.');
+  // Bancos sem a migração v27 ganham a coluna aqui; se ela já existe, o erro é esperado.
+  try { await env.DB.prepare("ALTER TABLE email_config ADD COLUMN reply_to TEXT NOT NULL DEFAULT ''").run(); } catch { /* coluna já existe */ }
   if (String(b.apiKey || '') === '__manter__') {
     const cur = await env.DB.prepare('SELECT api_key FROM email_config WHERE id = 1').first();
     if (!cur || !cur.api_key) fail(400, 'Informe a chave de API.');
-    await env.DB.prepare('UPDATE email_config SET from_email = ?, from_name = ?, enabled = ? WHERE id = 1').bind(fromEmail, fromName, enabled).run();
+    await env.DB.prepare('UPDATE email_config SET from_email = ?, from_name = ?, reply_to = ?, enabled = ? WHERE id = 1').bind(fromEmail, fromName, replyTo, enabled).run();
     return;
   }
   const apiKey = reqStr(b.apiKey, 'Chave de API', 8, 200);
-  await env.DB.prepare('UPDATE email_config SET api_key = ?, from_email = ?, from_name = ?, enabled = ? WHERE id = 1').bind(apiKey, fromEmail, fromName, enabled).run();
+  await env.DB.prepare('UPDATE email_config SET api_key = ?, from_email = ?, from_name = ?, reply_to = ?, enabled = ? WHERE id = 1').bind(apiKey, fromEmail, fromName, replyTo, enabled).run();
 }
 async function testEmailConnection(env, toAddress) {
   if (!toAddress || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toAddress)) fail(400, 'Seu usuário precisa de um e-mail válido para receber o teste.');

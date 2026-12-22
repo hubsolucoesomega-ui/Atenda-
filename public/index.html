@@ -1600,7 +1600,8 @@ function emailConfigHtml(c) {
     <p>Status: <strong>${e.configured ? (e.enabled ? 'Ativo' : 'Configurado (desativado)') : 'Não configurado'}</strong>${e.lastTest ? ` · ${h(e.lastTest)}` : ''}</p>
     ${c ? `<form class="grid2" data-form="emailConfig">
       <label>Nome do remetente<input name="fromName" value="${h(e.fromName || 'Balança Omega')}" maxlength="80" placeholder="Balança Omega"></label>
-      <label>E-mail remetente<input name="fromEmail" value="${h(e.fromEmail)}" placeholder="atendimento@balancaomega.com.br" required></label>
+      <label>E-mail remetente<input name="fromEmail" value="${h(e.fromEmail)}" placeholder="atendimento@solucoesomega.com.br" required><span class="muted" style="font-weight:400;font-size:12px">Precisa ser do domínio verificado no Resend.</span></label>
+      <label>Responder para (opcional)<input type="email" name="replyTo" value="${h(e.replyTo || '')}" maxlength="255" placeholder="michele.camargo@balancaomega.com.br"><span class="muted" style="font-weight:400;font-size:12px">As respostas do cliente chegam neste e-mail. Pode ser de qualquer domínio.</span></label>
       <label>Chave de API (Resend)<input name="apiKey" type="password" placeholder="${e.configured ? 'Deixe em branco para manter a atual' : 're_...'}" ${e.configured ? '' : 'required'}></label>
       <label class="inline" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="enabled" ${e.enabled ? 'checked' : ''} style="width:auto"> Envio ativo</label>
       <button class="btn primary" type="submit">Salvar</button>
@@ -2263,7 +2264,7 @@ const FORMS = {
   },
   async emailConfig(f) {
     const d = Object.fromEntries(new FormData(f));
-    await api('PUT', '/api/email', {apiKey: d.apiKey || '__manter__', fromEmail: d.fromEmail, fromName: d.fromName, enabled: !!f.elements.enabled.checked});
+    await api('PUT', '/api/email', {apiKey: d.apiKey || '__manter__', fromEmail: d.fromEmail, fromName: d.fromName, replyTo: d.replyTo, enabled: !!f.elements.enabled.checked});
     return 'Configuração de e-mail salva.';
   },
   async googleConfig(f) {

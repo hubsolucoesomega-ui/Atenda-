@@ -295,6 +295,7 @@ CREATE TABLE IF NOT EXISTS email_config (
   api_key TEXT NOT NULL DEFAULT '',
   from_email TEXT NOT NULL DEFAULT '',
   from_name TEXT NOT NULL DEFAULT 'Balança Omega',
+  reply_to TEXT NOT NULL DEFAULT '',
   enabled INTEGER NOT NULL DEFAULT 0,
   last_test_text TEXT NOT NULL DEFAULT ''
 );

@@ -45,6 +45,7 @@ atenda-gratis/
 ├── migracao-v24.sql      # nome do remetente do e-mail (Balança Omega), botão "Enviar por e-mail" no relatório validado e visita de vários dias em UM agendamento só (rodar uma vez)
 ├── migracao-v25.sql      # remove os colaboradores e chamados fictícios de demonstração (Ana Martins, Paula Souza etc.) (rodar uma vez)
 ├── migracao-v26.sql      # senhas: tabela dos links de "Esqueci minha senha" (opcional: o sistema cria sozinho)
+├── migracao-v27.sql      # e-mail: campo "Responder para" (opcional: o sistema cria sozinho)
 ├── scripts/hash-password.mjs  # gera hash para trocar senhas
 ├── wrangler.toml         # configuração do Worker e do banco
 └── package.json
